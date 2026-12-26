@@ -37,7 +37,6 @@ class PlayerActivity : TvActivity() {
     private lateinit var osdDur: TextView
     private lateinit var osdBar: ProgressBar
     private lateinit var buttons: View
-    private lateinit var skipHint: View
     private lateinit var seekBox: View
     private lateinit var seekTime: TextView
     private lateinit var seekDelta: TextView
@@ -96,7 +95,6 @@ class PlayerActivity : TvActivity() {
         osdDur = findViewById(R.id.osdDur)
         osdBar = findViewById(R.id.osdBar)
         buttons = findViewById(R.id.buttons)
-        skipHint = findViewById(R.id.skipHint)
         seekBox = findViewById(R.id.seekBox)
         seekTime = findViewById(R.id.seekTime)
         seekDelta = findViewById(R.id.seekDelta)
@@ -512,7 +510,6 @@ class PlayerActivity : TvActivity() {
     private fun hideOsd() {
         osd.visibility = View.GONE
         buttons.visibility = View.GONE
-        skipHint.visibility = View.GONE
     }
 
     private fun showOsd(sticky: Boolean = false) {
@@ -531,8 +528,6 @@ class PlayerActivity : TvActivity() {
         osdDur.text = if (dur > 0) clock(dur) else "--:--"
         osdBar.progress = if (dur > 0) (pos * 1000 / dur).toInt() else 0
         osdBar.secondaryProgress = if (dur > 0) (p.bufferedPosition * 1000 / dur).toInt() else 0
-        // openings are near the start; ↑ itself works everywhere
-        skipHint.visibility = if (dur > 0 && pos < 6 * 60_000 && !errorState && buttons.visibility != View.VISIBLE) View.VISIBLE else View.GONE
     }
 
     private fun toast(text: String) {
