@@ -6,6 +6,7 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -30,7 +31,7 @@ object Net {
                 synchronized(list) {
                     for (c in cookies) {
                         list.removeAll { it.name == c.name }
-                        list.add(c)
+                        if (c.expiresAt > System.currentTimeMillis()) list.add(c)
                     }
                 }
             }
@@ -42,12 +43,37 @@ object Net {
         })
         .build()
 
+    class HttpError(val code: Int) : IOException("HTTP $code")
+
+    // ---- account cookies of the site
+    private val siteUrl = "$BASE/".toHttpUrl()
+    private val siteHost = siteUrl.host
+
+    fun clearCookies() { cookieStore.remove(siteHost) }
+
+    fun hasLoginCookie(): Boolean {
+        val list = cookieStore[siteHost] ?: return false
+        synchronized(list) {
+            return listOf("dle_user_id", "dle_password").all { n -> list.any { it.name == n && it.value.isNotBlank() && it.value != "deleted" } }
+        }
+    }
+
+    fun exportCookies(): Set<String> {
+        val list = cookieStore[siteHost] ?: return emptySet()
+        synchronized(list) { return list.map { it.toString() }.toSet() }
+    }
+
+    fun importCookies(saved: Set<String>) {
+        val list = saved.mapNotNull { Cookie.parse(siteUrl, it) }.toMutableList()
+        if (list.isNotEmpty()) cookieStore[siteHost] = list
+    }
+
     fun get(url: String, headers: Map<String, String> = emptyMap()): String {
         val b = Request.Builder().url(fix(url)).header("User-Agent", UA)
             .header("Accept-Language", "uk-UA,uk;q=0.9,en;q=0.6")
         headers.forEach { (k, v) -> b.header(k, v) }
         client.newCall(b.build()).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+            if (!r.isSuccessful) throw HttpError(r.code)
             return r.body?.string() ?: ""
         }
     }
@@ -59,7 +85,7 @@ object Net {
             .header("Accept-Language", "uk-UA,uk;q=0.9,en;q=0.6")
         headers.forEach { (k, v) -> b.header(k, v) }
         client.newCall(b.build()).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+            if (!r.isSuccessful) throw HttpError(r.code)
             return r.body?.string() ?: ""
         }
     }

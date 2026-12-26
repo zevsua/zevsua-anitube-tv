@@ -14,7 +14,9 @@ data class AnimeItem(
     val url: String,
     val poster: String?,
     val info: String? = null,
-    val rating: Float = 0f
+    val rating: Float = 0f,
+    /** "7 з 12" */
+    val episodes: String? = null
 )
 
 data class Episode(val name: String, val iframe: String, val sourceId: String)
@@ -41,7 +43,7 @@ object Anitube {
         return if (src.isBlank()) null else Net.fix(src)
     }
 
-    private fun parseList(doc: Document): List<AnimeItem> {
+    fun parseList(doc: Document): List<AnimeItem> {
         val out = ArrayList<AnimeItem>()
         val seen = HashSet<String>()
         for (story in doc.select("article.story")) {
@@ -55,7 +57,8 @@ object Anitube {
             try {
                 val dt = story.selectFirst("div.story_infa dt:contains(Серій)")
                 val s = dt?.nextSibling()?.toString()?.let { Jsoup.parse(it).text() }?.trim()
-                if (!s.isNullOrBlank()) episodes = "Серій: $s"
+                // "7 з 12 (24 хв.)" -> "7 з 12"
+                if (!s.isNullOrBlank()) episodes = s.substringBefore("(").trim()
             } catch (_: Exception) {
             }
             val rating = try {
@@ -67,12 +70,15 @@ object Anitube {
             }
             val info = listOfNotNull(
                 if (rating > 0f) "★ " + (if (rating % 1f == 0f) rating.toInt().toString() else rating.toString()) else null,
-                episodes
+                episodes?.let { "Серій: $it" }
             ).joinToString("  ·  ").ifBlank { null }
-            out.add(AnimeItem(animeId(url), title, url, poster, info, rating))
+            out.add(AnimeItem(animeId(url), title, url, poster, info, rating, episodes))
         }
         return out
     }
+
+    fun maxPage(doc: Document): Int =
+        doc.select(".navigation a, .navi_pages a").mapNotNull { it.text().trim().toIntOrNull() }.maxOrNull() ?: 1
 
     /** page >= 1 */
     fun latest(page: Int): List<AnimeItem> {
@@ -124,9 +130,7 @@ object Anitube {
         }
         val firstDoc = Jsoup.parse(first, Net.BASE)
         addPage(parseList(firstDoc))
-        val maxPage = try {
-            firstDoc.select("div.navigation a, .navigation a, .navi_pages a").mapNotNull { it.text().trim().toIntOrNull() }.maxOrNull() ?: 1
-        } catch (e: Exception) { 1 }
+        val maxPage = maxPage(firstDoc)
         for (p in 2..minOf(maxOf(maxPage, 2), 12)) {
             val list = try { parseList(Jsoup.parse(Net.get("${base}page/$p/", mapOf("Referer" to base)), Net.BASE)) }
                 catch (e: Exception) { break }

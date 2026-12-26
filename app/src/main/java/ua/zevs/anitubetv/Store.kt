@@ -8,9 +8,47 @@ import org.json.JSONObject
 object Store {
     private lateinit var p: SharedPreferences
 
+    /** login cookies live in their own file, which is excluded from backups */
+    private lateinit var acc: SharedPreferences
+
     fun init(ctx: Context) {
-        if (!::p.isInitialized) p = ctx.applicationContext.getSharedPreferences("anitube_tv", Context.MODE_PRIVATE)
+        if (::p.isInitialized) return
+        val app = ctx.applicationContext
+        p = app.getSharedPreferences("anitube_tv", Context.MODE_PRIVATE)
+        acc = app.getSharedPreferences("account", Context.MODE_PRIVATE)
+        if (accountName != null) Net.importCookies(accountCookies)
     }
+
+    // ---- account
+    var accountName: String?
+        get() = acc.getString("name", null)
+        set(v) = acc.edit().putString("name", v).apply()
+
+    var accountCookies: Set<String>
+        get() = acc.getStringSet("cookies", emptySet()) ?: emptySet()
+        set(v) = acc.edit().putStringSet("cookies", v).apply()
+
+    var lastSync: Long
+        get() = acc.getLong("last_sync", 0)
+        set(v) = acc.edit().putLong("last_sync", v).apply()
+
+    var firstSyncDone: Boolean
+        get() = acc.getBoolean("first_sync_done", false)
+        set(v) = acc.edit().putBoolean("first_sync_done", v).apply()
+
+    // ---- lists
+    var listsJson: String
+        get() = p.getString("lists", "[]") ?: "[]"
+        set(v) = p.edit().putString("lists", v).apply()
+
+    /** 0 = any time, 1 = today, otherwise the last N days */
+    var listDays: Int
+        get() = p.getInt("list_days", 0)
+        set(v) = p.edit().putInt("list_days", v).apply()
+
+    var listNewestFirst: Boolean
+        get() = p.getBoolean("list_newest", true)
+        set(v) = p.edit().putBoolean("list_newest", v).apply()
 
     // ---- settings
     var seekStep: Int
@@ -100,4 +138,7 @@ object Session {
     var anime: AnimeItem? = null
     var episodes: List<Episode> = emptyList()
     var index: Int = 0
+    /** all dubs of the anime, so the player can switch between them */
+    var sources: List<Source> = emptyList()
+    var source: Int = 0
 }

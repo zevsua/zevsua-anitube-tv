@@ -152,6 +152,7 @@ class FilesActivity : TvActivity() {
         val videos = entries.filter { !it.isDir }
         val eps = videos.map { Episode(it.file.nameWithoutExtension, "file://" + it.file.absolutePath, "local") }
         Session.anime = AnimeItem(0, dir.name, "local:" + dir.absolutePath, null)
+        Session.sources = emptyList()
         Session.episodes = eps
         Session.index = videos.indexOfFirst { it.file == e.file }.coerceAtLeast(0)
         startActivity(Intent(this, PlayerActivity::class.java))

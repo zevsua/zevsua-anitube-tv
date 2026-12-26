@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    style="@style/Card"
-    android:layout_width="138dp"
-    android:layout_height="112dp"
+    style="@style/Row"
+    android:layout_width="172dp"
+    android:layout_height="126dp"
     android:layout_margin="6dp"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="8dp">
+    android:padding="6dp">
 
     <TextView
         android:id="@+id/emoji"
@@ -28,7 +28,8 @@
         android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:gravity="center"
-        android:maxLines="2"
-        android:textColor="@color/text"
-        android:textSize="15sp" />
+        android:maxLines="1"
+        android:duplicateParentState="true"
+        android:textColor="@color/row_text"
+        android:textSize="21sp" />
 </LinearLayout>

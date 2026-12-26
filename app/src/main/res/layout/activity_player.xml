@@ -25,8 +25,8 @@
         android:orientation="vertical">
 
         <ProgressBar
-            android:layout_width="56dp"
-            android:layout_height="56dp" />
+            android:layout_width="72dp"
+            android:layout_height="72dp" />
 
         <TextView
             android:id="@+id/loadingText"
@@ -35,7 +35,8 @@
             android:layout_marginTop="10dp"
             android:gravity="center"
             android:textColor="@color/text"
-            android:textSize="18sp" />
+            android:textSize="25sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <TextView
@@ -54,78 +55,184 @@
         android:visibility="gone" />
 
     <LinearLayout
-        android:id="@+id/osd"
+        android:id="@+id/seekBox"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:background="@drawable/osd_bg"
+        android:layout_height="match_parent"
+        android:background="#800D0B15"
+        android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingLeft="36dp"
-        android:paddingRight="36dp"
-        android:paddingTop="60dp"
-        android:paddingBottom="22dp">
+        android:paddingTop="90dp"
+        android:visibility="gone">
 
         <TextView
-            android:id="@+id/osdTitle"
-            android:layout_width="match_parent"
+            android:id="@+id/seekTime"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:singleLine="true"
+            android:includeFontPadding="false"
             android:textColor="@android:color/white"
-            android:textSize="22sp"
+            android:textSize="124sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/osdEpisode"
-            android:layout_width="match_parent"
+            android:id="@+id/seekDelta"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:singleLine="true"
             android:textColor="@color/accent"
-            android:textSize="16sp" />
+            android:textSize="36sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/osdPos"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="70dp"
-                android:textColor="@android:color/white"
-                android:textSize="16sp" />
-
-            <ProgressBar
-                android:id="@+id/osdBar"
-                style="@android:style/Widget.Material.ProgressBar.Horizontal"
-                android:layout_width="0dp"
-                android:layout_height="8dp"
-                android:layout_marginLeft="12dp"
-                android:layout_marginRight="12dp"
-                android:layout_weight="1"
-                android:max="1000"
-                android:progressDrawable="@drawable/progress_bar" />
-
-            <TextView
-                android:id="@+id/osdDur"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="70dp"
-                android:gravity="right"
-                android:textColor="@android:color/white"
-                android:textSize="16sp" />
-        </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical">
 
         <TextView
-            android:id="@+id/osdHint"
+            android:id="@+id/skipHint"
+            android:layout_width="wrap_content"
+            android:layout_height="58dp"
+            android:layout_gravity="right"
+            android:layout_marginRight="36dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/skip_bg"
+            android:drawableLeft="@drawable/ic_up"
+            android:drawablePadding="12dp"
+            android:drawableTint="@color/bg"
+            android:gravity="center_vertical"
+            android:paddingLeft="20dp"
+            android:paddingRight="22dp"
+            android:text="Пропустити опенінг"
+            android:textColor="@color/bg"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/osd"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:textColor="@color/text_dim"
-            android:textSize="14sp" />
+            android:background="#ED0D0B15"
+            android:orientation="vertical"
+            android:paddingLeft="36dp"
+            android:paddingRight="36dp"
+            android:paddingTop="16dp"
+            android:paddingBottom="22dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/osdTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="@android:color/white"
+                    android:textSize="26sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/osdEpisode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="18dp"
+                    android:maxWidth="360dp"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="@color/accent"
+                    android:textSize="24sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/osdPos"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="74dp"
+                    android:textColor="@android:color/white"
+                    android:textSize="25sp"
+                    android:textStyle="bold" />
+
+                <ProgressBar
+                    android:id="@+id/osdBar"
+                    style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                    android:layout_width="0dp"
+                    android:layout_height="13dp"
+                    android:layout_marginLeft="12dp"
+                    android:layout_marginRight="12dp"
+                    android:layout_weight="1"
+                    android:max="1000"
+                    android:progressDrawable="@drawable/progress_bar" />
+
+                <TextView
+                    android:id="@+id/osdDur"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="74dp"
+                    android:gravity="right"
+                    android:textColor="@android:color/white"
+                    android:textSize="25sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/buttons"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="-6dp"
+                android:layout_marginRight="-6dp"
+                android:layout_marginTop="14dp"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+            <TextView
+                android:id="@+id/btnBack"
+                style="@style/OsdBtn"
+                android:drawableTop="@drawable/ic_rewind"
+                android:text="Назад" />
+
+            <TextView
+                android:id="@+id/btnPause"
+                style="@style/OsdBtn"
+                android:drawableTop="@drawable/ic_pause"
+                android:text="Пауза" />
+
+            <TextView
+                android:id="@+id/btnForward"
+                style="@style/OsdBtn"
+                android:drawableTop="@drawable/ic_forward"
+                android:text="Вперед" />
+
+            <TextView
+                android:id="@+id/btnSkip"
+                style="@style/OsdBtn"
+                android:drawableTop="@drawable/ic_skip"
+                android:text="Опенінг" />
+
+            <TextView
+                android:id="@+id/btnEpisodes"
+                style="@style/OsdBtn"
+                android:drawableTop="@drawable/ic_list"
+                android:text="Серії" />
+
+            <TextView
+                android:id="@+id/btnVoice"
+                style="@style/OsdBtn"
+                android:drawableTop="@drawable/ic_voice"
+                android:text="Озвучка" />
+
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>
