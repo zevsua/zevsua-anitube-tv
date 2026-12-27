@@ -65,6 +65,16 @@ class AnimeActivity : TvActivity() {
         }
         refresh()
         if (episodesPanel.visibility == View.VISIBLE) showAll()
+        Sync.onChange = {
+            details?.let { d -> d.sources.indexOfFirst { it.id == Store.lastSource(d.id) }.let { if (it >= 0) current = it } }
+            refresh()
+        }
+        Sync.run()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Sync.onChange = null
     }
 
     @Deprecated("Deprecated in Java")
@@ -152,7 +162,7 @@ class AnimeActivity : TvActivity() {
         findViewById<TextView>(R.id.playText).text = (if (started) "Продовжити " else "Дивитися ") + name
         meta(R.id.playMeta, if (started) "з ${clock(Store.pos(ep.iframe))}" else "")
         meta(R.id.allMeta, eps.size.toString())
-        meta(R.id.voiceMeta, src.name.split("›").last().trim())
+        meta(R.id.voiceMeta, src.row().let { if (it.meta.isEmpty()) it.title else "${it.title}, ${it.meta}" })
         val watched = eps.count { Store.isWatched(it.iframe) }
         top.text = if (watched > 0) "Переглянуто $watched з ${eps.size}" else "Серій: ${eps.size}"
     }
@@ -169,7 +179,7 @@ class AnimeActivity : TvActivity() {
 
     private fun askVoice() {
         val d = details ?: return
-        SidePanel.show(this, "Озвучка", d.sources.map { Row(it.name.replace("  ›  ", " › "), it.episodes.size.toString()) }, current) {
+        SidePanel.show(this, "Озвучка", d.sources.map { s -> s.row().let { it.copy(meta = listOf(it.meta, "${s.episodes.size}").filter { t -> t.isNotEmpty() }.joinToString(" · ")) } }, current) {
             current = it
             Store.setLastSource(d.id, d.sources[it].id)
             refresh()

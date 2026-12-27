@@ -65,6 +65,32 @@ object Lists {
     fun all(): List<Entry> = cache ?: fromJson(Store.listsJson).also { cache = it }
 
     fun replace(list: List<Entry>) {
+        if (Sync.on) tellSync(all(), list)
+        save(list)
+    }
+
+    /** What changed for the user goes to the PC as well, whoever changed it: a button here or the site. */
+    private fun tellSync(old: List<Entry>, new: List<Entry>) {
+        val was = old.associateBy { it.id }
+        val now = new.associateBy { it.id }
+        for (e in new) if ((was[e.id]?.status ?: NONE) != e.status) Sync.put("l:${e.id}", Sync.list(e), maxOf(1L, e.added))
+        for (e in old) if (e.status != NONE && e.id !in now) Sync.put("l:${e.id}", Sync.list(e.copy(status = NONE, added = System.currentTimeMillis())))
+    }
+
+    /** A change made on the PC. If there is an account here, it will be passed on to the site too. */
+    fun fromSync(item: AnimeItem, status: Int, added: Long) {
+        val old = all().firstOrNull { it.id == item.id }
+        val rest = all().filter { it.id != item.id }
+        val same = (old?.status ?: NONE) == status
+        val entry = when {
+            same && old != null -> old.copy(added = added)
+            status == NONE && !Account.loggedIn -> null
+            else -> Entry(item.id, item.title, item.url, item.poster ?: old?.poster, status, added, true, !Account.loggedIn)
+        }
+        save(if (entry == null) rest else listOf(entry) + rest)
+    }
+
+    private fun save(list: List<Entry>) {
         cache = ArrayList(list)
         Store.listsJson = toJson(list)
     }

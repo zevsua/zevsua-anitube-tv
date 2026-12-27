@@ -156,14 +156,26 @@ class HomeActivity : TvActivity() {
 
     override fun onResume() {
         super.onResume()
+        showHistory()
+        Sync.onChange = { showHistory() }
+        Sync.run()
+        appAdapter.set(buildApps())
+        net.text = networkText()
+        if (currentFocus == null) tiles.post { tiles.getChildAt(0)?.requestFocus() }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Sync.onChange = null
+    }
+
+    private fun showHistory() {
         val h = Store.history()
+        if (h == historyAdapter.items && h.isNotEmpty()) return
         historyAdapter.set(h)
         val vis = if (h.isEmpty()) View.GONE else View.VISIBLE
         history.visibility = vis
         historyTitle.visibility = vis
-        appAdapter.set(buildApps())
-        net.text = networkText()
-        if (currentFocus == null) tiles.post { tiles.getChildAt(0)?.requestFocus() }
     }
 
     override fun onNewIntent(intent: Intent?) {

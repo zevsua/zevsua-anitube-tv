@@ -1,0 +1,38 @@
+name: Build PC
+
+on:
+  push:
+    paths: [ "pc/**", "server/**", ".github/workflows/pc.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: pc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - name: The program starts
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/win-unpacked/AniTube.exe -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { throw "exited with $($p.ExitCode)" }
+          $w = Get-Process AniTube | Where-Object MainWindowTitle
+          if (-not $w) { throw "no window" }
+          "Window: $($w.MainWindowTitle)"
+          Get-Process AniTube | Stop-Process -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anitube-pc
+          path: pc/dist/*.exe

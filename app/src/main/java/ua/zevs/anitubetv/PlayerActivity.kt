@@ -68,6 +68,9 @@ class PlayerActivity : TvActivity() {
 
     private val commitSeek = Runnable { applySeek() }
     private val retry = Runnable { playEpisode(index, retryPos) }
+    private val syncTick = object : Runnable {
+        override fun run() { Sync.run(); Bg.main.postDelayed(this, 60_000) }
+    }
     private val hideOsd = Runnable { if (player?.isPlaying == true) hideOsd() }
     private val hideToast = Runnable { bigToast.visibility = View.GONE }
     private val ticker = object : Runnable {
@@ -216,7 +219,7 @@ class PlayerActivity : TvActivity() {
         loadingText.text = "${ep.name}\nОтримую відео…"
         loading.visibility = View.VISIBLE
         showOsd(sticky = true)
-        Session.anime?.let { if (!it.url.startsWith("local:")) Store.addHistory(it, ep.name) }
+        Session.anime?.let { if (!it.url.startsWith("local:")) Store.addHistory(it, ep.name, ep.iframe) }
 
         resolving = Extractors.resolve(this, ep.iframe) { r ->
             r.onSuccess { startStream(it, startAt) }
@@ -503,7 +506,7 @@ class PlayerActivity : TvActivity() {
     /** Another dub of the same episode, from the same second. */
     private fun showVoices() {
         val sources = Session.sources
-        val rows = sources.mapIndexed { i, s -> Row(s.name.replace("  ›  ", " › "), if (i == Session.source) "▶" else "") }
+        val rows = sources.mapIndexed { i, s -> s.row().let { if (i == Session.source) it.copy(meta = "▶ " + it.meta) else it } }
         SidePanel.show(this, "Озвучка", rows, Session.source) { i ->
             if (i == Session.source) return@show
             val number = EpisodeAdapter.shortName(episode().name)
@@ -566,14 +569,17 @@ class PlayerActivity : TvActivity() {
     override fun onPause() {
         super.onPause()
         onScreen = false
+        Bg.main.removeCallbacks(syncTick)
         Bg.main.removeCallbacks(retry)
         saveProgress(force = true)
         player?.pause()
+        Sync.run()
     }
 
     override fun onResume() {
         super.onResume()
         onScreen = true
+        Bg.main.postDelayed(syncTick, 60_000)
         if (retryWaiting) Bg.main.postDelayed(retry, 500)
     }
 

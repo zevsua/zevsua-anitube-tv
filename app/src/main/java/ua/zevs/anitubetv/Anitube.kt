@@ -21,7 +21,22 @@ data class AnimeItem(
 
 data class Episode(val name: String, val iframe: String, val sourceId: String)
 
-data class Source(val id: String, val name: String, val episodes: List<Episode>)
+data class Source(val id: String, val name: String, val episodes: List<Episode>) {
+    /** "ОЗВУЧЕННЯ › Рідний Голос › ПЛЕЄР ASHDI" -> "Рідний Голос", "озвучення, Ashdi" */
+    fun row(): Row {
+        val parts = name.split("›").map { it.trim() }.filter { it.isNotEmpty() }
+        val player = parts.firstOrNull { it.startsWith("плеєр", true) }
+        val kind = parts.firstOrNull { p -> KINDS.any { p.startsWith(it, true) } }
+        val studio = parts.filter { it != player && it != kind }.joinToString(", ")
+        val small = listOfNotNull(
+            kind?.takeIf { studio.isNotEmpty() }?.lowercase(),
+            player?.drop(5)?.trim()?.lowercase()?.replaceFirstChar { it.uppercase() }?.ifBlank { null }
+        ).joinToString(", ")
+        return Row(studio.ifEmpty { kind ?: name }, small)
+    }
+
+    private companion object { val KINDS = listOf("субтитри", "озвучення", "озвучка", "дубляж", "оригінал") }
+}
 
 data class Details(
     val id: Int,
@@ -46,16 +61,17 @@ object Anitube {
     fun parseList(doc: Document): List<AnimeItem> {
         val out = ArrayList<AnimeItem>()
         val seen = HashSet<String>()
-        for (story in doc.select("article.story")) {
-            val a = story.selectFirst("h2 a") ?: story.selectFirst("a[href*=.html]") ?: continue
+        // search results have their own markup: div.news_2
+        for (story in doc.select("article.story, div.news_2")) {
+            val a = story.selectFirst("h2 a, .title2 a") ?: story.selectFirst("a[href*=.html]") ?: continue
             val url = Net.fix(a.attr("href"))
             if (!seen.add(url)) continue
-            val title = (story.selectFirst("h2")?.text() ?: a.text()).trim()
+            val title = (story.selectFirst("h2, .title2")?.text() ?: a.text()).trim()
             if (title.isBlank()) continue
-            val poster = imageOf(story.selectFirst(".story_c_l")) ?: imageOf(story)
+            val poster = imageOf(story.selectFirst(".story_c_l, .news_2_c_l")) ?: imageOf(story)
             var episodes: String? = null
             try {
-                val dt = story.selectFirst("div.story_infa dt:contains(Серій)")
+                val dt = story.selectFirst(".story_infa dt:contains(Серій), .news_2_infa dt:contains(Серій)")
                 val s = dt?.nextSibling()?.toString()?.let { Jsoup.parse(it).text() }?.trim()
                 // "7 з 12 (24 хв.)" -> "7 з 12"
                 if (!s.isNullOrBlank()) episodes = s.substringBefore("(").trim()

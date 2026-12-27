@@ -93,7 +93,21 @@ class MainActivity : TvActivity() {
     override fun onResume() {
         super.onResume()
         // the lists could change on the anime page
-        if (tab == Tab.CONTINUE) refreshLocal(Store.history()) { it.info ?: "" }
+        refreshMine()
+        Sync.onChange = { refreshMine() }
+        Sync.run()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Sync.onChange = null
+    }
+
+    private fun refreshMine() {
+        if (tab == Tab.CONTINUE) {
+            refreshLocal(Store.history()) { it.info ?: "" }
+            if (items.isNotEmpty()) message.visibility = View.GONE
+        }
         if (tab == Tab.WILL || tab == Tab.SEEN) fillMyList(focus = false)
     }
 
@@ -266,6 +280,7 @@ class MainActivity : TvActivity() {
         val inHistory = tab == Tab.CONTINUE
         askList(this, item, if (inHistory) "Прибрати з «Дивлюся»" else null, {
             Store.removeHistory(item.url)
+            Sync.run()
             refreshLocal(Store.history()) { it.info ?: "" }
         }) { if (tab == Tab.WILL || tab == Tab.SEEN) fillMyList(focus = false) }
     }
@@ -301,30 +316,7 @@ class MainActivity : TvActivity() {
 
     // ---------------------------------------------------------------- search
 
-    private fun askSearch() {
-        val input = EditText(this).apply {
-            hint = "Назва аніме"
-            setSingleLine()
-            inputType = InputType.TYPE_CLASS_TEXT
-            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            textSize = 28f
-            setText(query)
-            setSelection(text.length)
-        }
-        val dlg = AlertDialog.Builder(this).setTitle("Пошук").setView(input)
-            .setPositiveButton("Шукати") { _, _ -> doSearch(input.text.toString()) }
-            .setNegativeButton("Скасувати", null).create()
-        input.setOnEditorActionListener { _, actionId, event ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE ||
-                event?.keyCode == KeyEvent.KEYCODE_ENTER
-            ) {
-                dlg.dismiss(); doSearch(input.text.toString()); true
-            } else false
-        }
-        dlg.show()
-        for (b in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) dlg.getButton(b)?.textSize = 22f
-        input.requestFocus()
-    }
+    private fun askSearch() = askText(this, "Пошук", "Назва аніме", query, "Шукати", EditorInfo.IME_ACTION_SEARCH, ::doSearch)
 
     private fun doSearch(q: String) {
         val text = q.trim()
@@ -381,6 +373,7 @@ class MainActivity : TvActivity() {
             val actions = ArrayList<Pair<Row, () -> Unit>>()
             fun put(status: Int) {
                 Lists.set(item, status)
+                Sync.run()
                 done()
                 Account.pushChange(item.id) { e ->
                     if (e != null) Toast.makeText(a, "На сайт поки не передано, спробую пізніше", Toast.LENGTH_LONG).show()
@@ -397,21 +390,74 @@ class MainActivity : TvActivity() {
             val q = Store.maxQuality
             val rows = listOf(
                 Row("Акаунт anitube", Account.name ?: "не увійшов"),
+                Row("Зв'язок з ПК", if (!Sync.on) "вимкнено" else if (Sync.error != null) "не відповідає" else "увімкнено"),
                 Row("Крок перемотки", "${Store.seekStep} с"),
                 Row("Довжина опенінгу", "${Store.skipLen} с"),
                 Row("Якість", qualityLabel(q)),
                 Row("Наступна серія сама", if (Store.autoNext) "так" else "ні")
             )
             val again = { showSettings(a, onDone) }
-            SidePanel.show(a, "Меню", rows, if (onDone == null) 0 else 1, onDone) { which ->
+            SidePanel.show(a, "Меню", rows, if (onDone == null) 0 else 2, onDone) { which ->
                 when (which) {
                     0 -> { onDone?.invoke(); a.startActivity(Intent(a, AccountActivity::class.java)) }
-                    1 -> choose(a, "Крок перемотки", listOf(5, 10, 15, 20, 30), Store.seekStep, { "$it с" }, again) { Store.seekStep = it }
-                    2 -> choose(a, "Довжина опенінгу", listOf(60, 75, 80, 85, 90, 100, 120), Store.skipLen, { "$it с" }, again) { Store.skipLen = it }
-                    3 -> choose(a, "Якість", listOf(Store.BEST, 0, 1080, 720, 480), Store.maxQuality, { qualityLabel(it).replaceFirstChar { c -> c.uppercase() } }, again) { Store.maxQuality = it }
-                    4 -> { Store.autoNext = !Store.autoNext; again() }
+                    1 -> askSync(a, again)
+                    2 -> choose(a, "Крок перемотки", listOf(5, 10, 15, 20, 30), Store.seekStep, { "$it с" }, again) { Store.seekStep = it }
+                    3 -> choose(a, "Довжина опенінгу", listOf(60, 75, 80, 85, 90, 100, 120), Store.skipLen, { "$it с" }, again) { Store.skipLen = it }
+                    4 -> choose(a, "Якість", listOf(Store.BEST, 0, 1080, 720, 480), Store.maxQuality, { qualityLabel(it).replaceFirstChar { c -> c.uppercase() } }, again) { Store.maxQuality = it }
+                    5 -> { Store.autoNext = !Store.autoNext; again() }
                 }
             }
+        }
+
+        private fun askSync(a: Activity, again: () -> Unit) {
+            fun say(t: String) = Toast.makeText(a, t, Toast.LENGTH_LONG).show()
+            fun finish(e: Throwable?) {
+                if (a.isDestroyed) return
+                say(if (e == null) "Синхронізовано" else "Не вийшло: ${e.message}")
+                again()
+            }
+            val rows = if (Sync.on) listOf(Row("Синхронізувати зараз"), Row("Змінити адресу"), Row("Вимкнути"))
+            else listOf(Row("Знайти сервер самому"), Row("Ввести адресу"))
+            val title = if (Sync.on) "Сервер ${Store.syncUrl!!.removePrefix("http://")}" else "Синхронізація з ПК"
+            SidePanel.show(a, title, rows, 0, again) { i ->
+                when (if (Sync.on) i else i + 10) {
+                    0 -> Sync.run(::finish)
+                    2 -> { Sync.disconnect(); again() }
+                    10 -> {
+                        say("Шукаю сервер у мережі…")
+                        Sync.discover { u ->
+                            if (a.isDestroyed) return@discover
+                            if (u != null) Sync.connect(u, ::finish) else { say("Сервер не знайдено. Введи його адресу."); again() }
+                        }
+                    }
+                    else -> askText(a, "Адреса сервера", "192.168.0.130", Store.syncUrl?.removePrefix("http://") ?: "192.168.0.", "Підключити") {
+                        if (it.isNotBlank()) Sync.connect(it, ::finish)
+                    }
+                }
+            }
+        }
+
+        private fun askText(a: Activity, title: String, hint: String, text: String, ok: String, action: Int = EditorInfo.IME_ACTION_DONE, done: (String) -> Unit) {
+            val input = EditText(a).apply {
+                this.hint = hint
+                setSingleLine()
+                inputType = InputType.TYPE_CLASS_TEXT
+                imeOptions = action or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                textSize = 28f
+                setText(text)
+                setSelection(this.text.length)
+            }
+            val dlg = AlertDialog.Builder(a).setTitle(title).setView(input)
+                .setPositiveButton(ok) { _, _ -> done(input.text.toString()) }
+                .setNegativeButton("Скасувати", null).create()
+            input.setOnEditorActionListener { _, id, event ->
+                if (id == action || id == EditorInfo.IME_ACTION_DONE || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
+                    dlg.dismiss(); done(input.text.toString()); true
+                } else false
+            }
+            dlg.show()
+            for (b in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) dlg.getButton(b)?.textSize = 22f
+            input.requestFocus()
         }
 
         private fun qualityLabel(q: Int) = when (q) {
