@@ -62,3 +62,15 @@ test('два пристрої', async () => {
   assert.match(await discover(PORT, 1500), new RegExp(':' + PORT + '$'));
   await stop(srv);
 });
+
+test('адреса відео на сторінці плеєра', () => {
+  const { parse, HOSTS, MEDIA } = require('../src/streams');
+  const page = (s) => `<script>var ashdi_ad_plan = {"preroll_1":[]}; player = new Playerjs({id:"videoplayer1", ${s}, preroll:"id:vast"});</script>`;
+  assert.deepEqual(parse(page('file:"https://ashdi.vip/a/index.m3u8", subtitle:""')), { videos: [{ name: '', url: 'https://ashdi.vip/a/index.m3u8' }], subtitles: [] });
+  assert.deepEqual(parse(page('"file":"[720p]https:\\/\\/x.y\\/7.mp4,[1080p]https://x.y/10.mp4 or https://z/10.mp4",subtitle:"[Укр]https://x.y/s.vtt"')),
+    { videos: [{ name: '720p', url: 'https://x.y/7.mp4' }, { name: '1080p', url: 'https://x.y/10.mp4' }], subtitles: [{ name: 'Укр', url: 'https://x.y/s.vtt' }] });
+  assert.equal(parse('<html>Not found</html>'), null);
+  assert.equal(parse(page('file:"javascript:alert(1)"')), null);
+  assert.ok(HOSTS.test('ashdi.vip') && !HOSTS.test('ashdi.vip.evil.com') && !HOSTS.test('notashdi.vip'));
+  assert.ok(MEDIA.test('jk39.ashdi.vip') && !MEDIA.test('notashdi.vip') && !MEDIA.test('ashdi.vip.evil.com'));
+});

@@ -327,6 +327,9 @@ function sourceChips(sources, cur, pick) {
 
 let P = null; // what is playing
 
+/** to our own player or to the one of the site, whichever is on the screen */
+const command = (name, value) => (P?.own ? P.own.command(name, value) : api.command(name, value));
+
 async function openPlayer(item, d, source, index) {
   P = { item, d, source, index, t: 0 };
   $('#player').hidden = false;
@@ -338,7 +341,7 @@ async function openPlayer(item, d, source, index) {
       el('div', { class: 't' }, el('b', {}, item.title), el('span', { id: 'pName' }), el('span', { id: 'pInfo' })),
       btn('◀', 'Попередня серія (P)', () => step(-1), { 'aria-label': 'Попередня серія' }), btn('▶', 'Наступна серія (N)', () => step(1), { 'aria-label': 'Наступна серія' }),
       btn('Опенінг', 'Пропустити опенінг (S)', skip), el('button', { id: 'pRate', title: 'Швидкість ( < і > )', onclick: (e) => rateMenu(e) }, '1×'),
-      btn('Мініплеєр', 'Відео в маленькому вікні поверх інших', () => api.command('pip')),
+      btn('Мініплеєр', 'Відео в маленькому вікні поверх інших', () => command('pip')),
       btn('Серії', 'Показати або сховати список', () => { const r = $('.rail'); r.hidden = !r.hidden; api.setting('rail', !r.hidden); S.settings.rail = !r.hidden; }),
       btn('На весь екран', 'F', () => api.fullscreen())),
     el('div', { class: 'pbody' }, el('div', { class: 'stage' }), el('div', { class: 'rail', hidden: !setting('rail', true) })));
@@ -359,15 +362,38 @@ async function play(source, index, at) {
   P.opened0 = 0;
   P.nudges = 0;
   P.opened = Date.now();
+  P.token = {}; // changes with every opened episode
   const e = cur(), saved = progressOf(e.h);
   P.at = at ?? (saved && isStarted(e.h) && saved.pos < saved.dur - 60000 ? saved.pos / 1000 : 0);
   $('#pName').textContent = e.name;
   $('#pInfo').textContent = '';
-  const w = document.createElement('webview');
-  w.setAttribute('partition', 'persist:player');
-  w.setAttribute('httpreferrer', BASE + '/');
-  w.setAttribute('src', e.iframe);
-  $('.stage').replaceChildren(w);
+  P.own?.destroy();
+  P.own = null;
+  $('.stage').replaceChildren(el('div', { class: 'spin' }));
+  const now = P, token = P.token;
+  const stream = setting('own', true) && !P.failed?.has(e.iframe) ? await api.stream(e.iframe) : null;
+  if (P !== now || P.token !== token) return; // another episode was chosen meanwhile
+  if (stream) {
+    P.own = ownPlayer($('.stage'), stream, {
+      at: P.at, volume: setting('volume', 1), quality: setting('quality', 'max'), subs: setting('subs', true),
+      onChange: (k, v) => { S.settings[k] = v; api.setting(k, v); },
+      onMove: () => { P.settle = 0; },
+      onFail: () => {
+        // for example, the video was moved: the player of the site knows better
+        if (P !== now || P.token !== token) return;
+        toast('Відкриваю плеєр сайту');
+        (P.failed ||= new Set()).add(e.iframe);
+        play(source, index, P.last?.pos > 5 ? P.last.pos : P.at || undefined);
+      }
+    });
+  } else {
+    const w = document.createElement('webview');
+    w.setAttribute('partition', 'persist:player');
+    w.setAttribute('httpreferrer', BASE + '/');
+    w.setAttribute('src', e.iframe);
+    $('.stage').replaceChildren(w);
+  }
+  P.opened = Date.now();
   P.item.id && await api.source(P.item.id, P.d.sources[source].id);
   await api.history(P.item, e.name, e.iframe);
   await reload();
@@ -398,11 +424,12 @@ let ticking = false;
 async function tick() {
   if (!P || ticking) return;
   ticking = true;
-  const now = P, ep = cur(), opened = P.opened;
+  const now = P, ep = cur(), token = P.token;
   try {
-    const v = await api.video();
-    if (P !== now || P.opened !== opened) return;
+    const v = await (P.own ? P.own.video() : api.video());
+    if (P !== now || P.token !== token) return;
     if (v?.ad) { $('#pInfo').textContent = 'реклама плеєра, серія почнеться за мить'; P.opened0 = Date.now(); return; }
+    if (!v && P.own) return;
     if (!v) {
       const passed = (Date.now() - (P.opened0 || P.opened)) / 1000;
       if (passed > 3 + P.nudges * 6 && P.nudges < 4) { P.nudges++; await api.nudge(); }
@@ -413,15 +440,15 @@ async function tick() {
       P.ready = true;
       P.settle = 3;
       // the site's player has its own memory of the place; ours is the one shared with the projector
-      if (Math.abs(v.pos - P.at) > 5) await api.command('seekTo', P.at);
+      if (Math.abs(v.pos - P.at) > 5) await command('seekTo', P.at);
       if (P.at > 0) toast(`Продовжую з ${clock(P.at)}`);
-      if (v.paused) await api.command('play');
-      if (setting('rate', 1) !== 1) await api.command('rate', S.settings.rate);
+      if (v.paused) await command('play');
+      if (setting('rate', 1) !== 1) await command('rate', S.settings.rate);
       return;
     }
     if (P.settle > 0) {
       P.settle--;
-      if (Math.abs(v.pos - P.at) > 15) { await api.command('seekTo', P.at); return; }
+      if (Math.abs(v.pos - P.at) > 15) { await command('seekTo', P.at); return; }
     }
     P.last = v;
     $('#pInfo').textContent = v.h ? Math.max(v.h, Math.round(v.w * 9 / 16)) + 'p' : '';
@@ -446,6 +473,7 @@ async function closePlayer() {
   const p = P;
   await saveNow();
   clearInterval(p.timer);
+  p.own?.destroy();
   P = null;
   $('#player').hidden = true;
   $('#player').replaceChildren();
@@ -464,12 +492,12 @@ function step(n) {
   else play(P.source, j);
 }
 async function jump(sec) {
-  const v = await api.command('seekBy', sec);
+  const v = await command('seekBy', sec);
   if (v) { if (P) { P.last = v; P.settle = 0; } toast(`${sec > 0 ? '+' : '−'}${Math.abs(sec)} с, ${clock(v.pos)}`); }
 }
 const skip = () => jump(setting('skip', 85));
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
-async function rate(r) { S.settings.rate = r; const v = await api.command('rate', r); if (v) { $('#pRate').textContent = String(r).replace('.', ',') + '×'; toast(`Швидкість ${String(r).replace('.', ',')}×`); } }
+async function rate(r) { S.settings.rate = r; const v = await command('rate', r); if (v) { $('#pRate').textContent = String(r).replace('.', ',') + '×'; toast(`Швидкість ${String(r).replace('.', ',')}×`); } }
 function rateMenu(e) {
   const b = e.currentTarget.getBoundingClientRect();
   openMenu(b.left, b.bottom + 4, RATES.map((r) => [String(r).replace('.', ',') + '×', () => rate(r)]));
@@ -489,16 +517,16 @@ async function playerKey(key) {
   let k = key.length === 1 ? key.toLowerCase() : key;
   k = LAYOUT[k] || k;
   const st = setting('step', 10);
-  if (k === ' ') { const v = await api.command('toggle'); if (v) toast(v.paused ? 'Пауза' : 'Грає'); }
+  if (k === ' ') { const v = await command('toggle'); if (v) toast(v.paused ? 'Пауза' : 'Грає'); }
   else if (k === 'ArrowLeft') jump(-st);
   else if (k === 'ArrowRight') jump(st);
-  else if (k === 'ArrowUp') api.command('volume', 0.1);
-  else if (k === 'ArrowDown') api.command('volume', -0.1);
+  else if (k === 'ArrowUp') command('volume', 0.1);
+  else if (k === 'ArrowDown') command('volume', -0.1);
   else if (k === 'f' || k === 'F11') api.fullscreen();
   else if (k === 'n') step(1);
   else if (k === 'p') step(-1);
   else if (k === 's') skip();
-  else if (k === 'm') api.command('mute');
+  else if (k === 'm') command('mute');
   else if (k === '<' || k === '>') {
     const now = P.last?.rate || 1, i = RATES.reduce((b, r, j) => (Math.abs(r - now) < Math.abs(RATES[b] - now) ? j : b), 0);
     rate(RATES[Math.min(RATES.length - 1, Math.max(0, i + (k === '>' ? 1 : -1)))]);
@@ -528,6 +556,7 @@ function settings() {
       s.url ? el('button', { onclick: () => connect('') }, 'Вимкнути') : null),
     el('h2', { style: 'margin-top:22px' }, 'Перегляд'),
     el('label', { class: 'row' }, 'Вмикати наступну серію самостійно', el('input', { type: 'checkbox', checked: setting('autoNext', true), onchange: (e) => { S.settings.autoNext = e.target.checked; api.setting('autoNext', e.target.checked); } })),
+    el('label', { class: 'row' }, 'Власний плеєр без реклами для Ashdi', el('input', { type: 'checkbox', checked: setting('own', true), onchange: (e) => { S.settings.own = e.target.checked; api.setting('own', e.target.checked); } })),
     number('skip', 85, 10, 300, 'Довжина опенінгу, с'), number('step', 10, 1, 120, 'Крок перемотки, с'),
     el('div', { class: 'end' }, el('button', { onclick: () => d.close() }, 'Готово')));
   if (!d.open) d.showModal();

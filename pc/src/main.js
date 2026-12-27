@@ -2,9 +2,11 @@
 const { app, BrowserWindow, ipcMain, session, shell, webContents } = require('electron');
 const path = require('path');
 const { Store, discover } = require('./store');
+const streams = require('./streams');
 
 // another address only for tests
 const BASE = (!app.isPackaged && process.env.ANITUBE_BASE) || 'https://anitube.in.ua';
+const TEST_HOST = (!app.isPackaged && process.env.ANITUBE_DIRECT) || '';
 if (!app.isPackaged && process.env.ANITUBE_DATA) app.setPath('userData', process.env.ANITUBE_DATA);
 // players of the site expect an ordinary browser
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|anitube-pc|AniTube)\/\S+/gi, '');
@@ -127,7 +129,27 @@ app.whenReady().then(() => {
   // the site gives pictures and pages only to its own visitors
   const host = new URL(BASE).host;
   session.defaultSession.webRequest.onBeforeSendHeaders((d, cb) => {
-    try { if (new URL(d.url).host === host) d.requestHeaders.Referer = BASE + '/'; } catch (_) {}
+    try {
+      const u = new URL(d.url);
+      if (u.host === host) d.requestHeaders.Referer = BASE + '/';
+      else if (streams.MEDIA.test(u.host)) { d.requestHeaders.Referer = 'https://ashdi.vip/'; d.requestHeaders.Origin = 'https://ashdi.vip'; }
+    } catch (_) {}
+    cb({ requestHeaders: d.requestHeaders });
+  });
+  // our player is not a page of that site, so the browser engine must be told that it may read the video
+  session.defaultSession.webRequest.onHeadersReceived((d, cb) => {
+    let h = d.responseHeaders;
+    try {
+      if (streams.MEDIA.test(new URL(d.url).host)) {
+        h = Object.fromEntries(Object.entries(h).filter(([k]) => !/^access-control-allow-(origin|credentials)$/i.test(k)));
+        h['Access-Control-Allow-Origin'] = ['*'];
+      }
+    } catch (_) {}
+    cb({ responseHeaders: h });
+  });
+  session.fromPartition('persist:player').webRequest.onBeforeSendHeaders((d, cb) => {
+    // a page of the player opened by the program itself, not by the site
+    if (d.resourceType !== 'mainFrame' && !d.webContentsId) d.requestHeaders.Referer = BASE + '/';
     cb({ requestHeaders: d.requestHeaders });
   });
   for (const s of [session.defaultSession, session.fromPartition('persist:player')]) {
@@ -150,13 +172,24 @@ app.whenReady().then(() => {
     return r.text();
   });
 
+  /** the video of an episode for our own player, or null = open the player of the site */
+  handle('stream', async (iframe) => {
+    let u;
+    try { u = new URL(iframe); } catch (_) { return null; }
+    if (!(u.protocol === 'https:' && streams.HOSTS.test(u.host)) && !(TEST_HOST && u.host === TEST_HOST)) return null;
+    try {
+      const r = await session.fromPartition('persist:player').fetch(u.href, { signal: AbortSignal.timeout(12000) });
+      return r.ok ? streams.parse(await r.text()) : null;
+    } catch (_) { return null; }
+  });
+
   handle('store', () => store.view());
   handle('progress', (i, p, d) => { store.setProgress(String(i), num(p), num(d)); });
   handle('history', (a, ep, i) => { store.addHistory(a, String(ep), String(i)); });
   handle('unhistory', (u) => { store.removeHistory(String(u)); store.sync(); });
   handle('source', (id, s) => { store.setSource(num(id), String(s)); });
   handle('list', (a, st) => { store.setList(a, num(st)); store.sync(); });
-  handle('setting', (k, v) => { if (['skip', 'step', 'autoNext', 'rail'].includes(k)) store.setSetting(k, v); });
+  handle('setting', (k, v) => { if (['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs'].includes(k)) store.setSetting(k, v); });
 
   handle('sync', async () => { await store.sync(); return store.view(); });
   handle('connect', async (url) => { store.connect(String(url)); await store.sync(); return store.view(); });

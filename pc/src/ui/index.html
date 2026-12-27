@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: http://localhost:* data:; style-src 'self' 'unsafe-inline'; frame-src https: http:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: http://localhost:* data:; style-src 'self' 'unsafe-inline'; frame-src https: http:; media-src blob: https: http://localhost:*; connect-src 'self' https: http://localhost:*; worker-src blob:">
 <title>AniTube</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -23,8 +23,10 @@
 <div id="menu" role="menu" hidden></div>
 <div id="toast" role="status"></div>
 <dialog id="dialog"></dialog>
+<script src="vendor/hls.min.js"></script>
 <script src="hash.js"></script>
 <script src="site.js"></script>
+<script src="own.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
