@@ -59,7 +59,9 @@ object Store {
         get() = p.getInt("skip_len", 85)
         set(v) = p.edit().putInt("skip_len", v).apply()
 
-    /** 0 = auto, otherwise max height */
+    const val BEST = -1
+
+    /** 0 = auto, BEST = always the top version, otherwise max height */
     var maxQuality: Int
         get() = p.getInt("max_quality", 0)
         set(v) = p.edit().putInt("max_quality", v).apply()

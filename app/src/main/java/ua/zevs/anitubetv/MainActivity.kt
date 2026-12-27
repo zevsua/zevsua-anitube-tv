@@ -399,7 +399,7 @@ class MainActivity : TvActivity() {
                 Row("Акаунт anitube", Account.name ?: "не увійшов"),
                 Row("Крок перемотки", "${Store.seekStep} с"),
                 Row("Довжина опенінгу", "${Store.skipLen} с"),
-                Row("Якість", if (q == 0) "авто" else "до ${q}p"),
+                Row("Якість", qualityLabel(q)),
                 Row("Наступна серія сама", if (Store.autoNext) "так" else "ні")
             )
             val again = { showSettings(a, onDone) }
@@ -408,10 +408,16 @@ class MainActivity : TvActivity() {
                     0 -> { onDone?.invoke(); a.startActivity(Intent(a, AccountActivity::class.java)) }
                     1 -> choose(a, "Крок перемотки", listOf(5, 10, 15, 20, 30), Store.seekStep, { "$it с" }, again) { Store.seekStep = it }
                     2 -> choose(a, "Довжина опенінгу", listOf(60, 75, 80, 85, 90, 100, 120), Store.skipLen, { "$it с" }, again) { Store.skipLen = it }
-                    3 -> choose(a, "Якість", listOf(0, 1080, 720, 480), Store.maxQuality, { if (it == 0) "Авто" else "До ${it}p" }, again) { Store.maxQuality = it }
+                    3 -> choose(a, "Якість", listOf(Store.BEST, 0, 1080, 720, 480), Store.maxQuality, { qualityLabel(it).replaceFirstChar { c -> c.uppercase() } }, again) { Store.maxQuality = it }
                     4 -> { Store.autoNext = !Store.autoNext; again() }
                 }
             }
+        }
+
+        private fun qualityLabel(q: Int) = when (q) {
+            Store.BEST -> "найкраща"
+            0 -> "авто"
+            else -> "до ${q}p"
         }
 
         private fun choose(a: Activity, title: String, values: List<Int>, current: Int, label: (Int) -> String, again: () -> Unit, set: (Int) -> Unit) {

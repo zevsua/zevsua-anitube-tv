@@ -13,6 +13,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -112,10 +113,6 @@ class PlayerActivity : TvActivity() {
 
     private fun buildPlayer() {
         val trackSelector = DefaultTrackSelector(this)
-        val q = Store.maxQuality
-        if (q > 0) {
-            trackSelector.setParameters(trackSelector.buildUponParameters().setMaxVideoSize(Int.MAX_VALUE, q))
-        }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 40_000, 1_500, 3_000)
             .setTargetBufferBytes(48 * 1024 * 1024) // the projector has 1 GB of RAM
@@ -141,6 +138,8 @@ class PlayerActivity : TvActivity() {
                 if (!isPlaying) { showOsd(sticky = true); saveProgress(force = true) } else showOsd()
             }
 
+            override fun onVideoSizeChanged(videoSize: VideoSize) = updateEpisodeLabel()
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updatePauseButton()
 
             override fun onPlayerError(error: PlaybackException) {
@@ -164,6 +163,24 @@ class PlayerActivity : TvActivity() {
         })
         playerView.player = p
         player = p
+        applyQuality()
+    }
+
+    private fun applyQuality() {
+        val p = player ?: return
+        val q = Store.maxQuality
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(Int.MAX_VALUE, if (q > 0) q else Int.MAX_VALUE)
+            // "best": always the top version, "auto" may take a worse one to match the connection
+            .setForceHighestSupportedBitrate(q == Store.BEST)
+            .build()
+    }
+
+    /** "4 серія, 1080p": shows which version of the video is really playing */
+    private fun updateEpisodeLabel() {
+        val size = player?.videoSize
+        val quality = if (size == null || currentUrl == null) null else qualityName(size.width, size.height)
+        osdEpisode.text = listOfNotNull(episode().name, quality).joinToString(", ")
     }
 
     private fun tokenFactory() = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, dataSourceFactory)) { spec ->
@@ -195,7 +212,7 @@ class PlayerActivity : TvActivity() {
         val ep = episode()
         currentUrl = null
         player?.stop()
-        osdEpisode.text = ep.name
+        updateEpisodeLabel()
         loadingText.text = "${ep.name}\nОтримую відео…"
         loading.visibility = View.VISIBLE
         showOsd(sticky = true)
@@ -467,7 +484,7 @@ class PlayerActivity : TvActivity() {
         Session.anime?.takeIf { it.id != 0 }?.let { a ->
             rows.add(Row("Мій список", Lists.name(Lists.status(a.id)) ?: "") to { MainActivity.askList(this, a) {} })
         }
-        rows.add(Row("Налаштування") to { MainActivity.showSettings(this) {} })
+        rows.add(Row("Налаштування") to { MainActivity.showSettings(this) { applyQuality() } })
         rows.add(Row("Вийти до аніме") to { finish() })
         SidePanel.show(this, episode().name, rows.map { it.first }) { rows[it].second() }
     }
@@ -572,7 +589,13 @@ class PlayerActivity : TvActivity() {
         player = null
     }
 
-    private companion object {
-        val RETRY_DELAYS = longArrayOf(2_000, 4_000, 8_000, 15_000, 15_000, 20_000)
+    companion object {
+        /** by width too: wide films are 1920x800 and still count as 1080p */
+        fun qualityName(w: Int, h: Int): String? {
+            val lines = maxOf(h, w * 9 / 16)
+            return if (lines <= 0) null else "${listOf(2160, 1440, 1080, 720, 480, 360, 240).minByOrNull { kotlin.math.abs(it - lines) }}p"
+        }
+
+        private val RETRY_DELAYS = longArrayOf(2_000, 4_000, 8_000, 15_000, 15_000, 20_000)
     }
 }

@@ -18,7 +18,7 @@
         <item name="android:layout_marginTop">14dp</item>
         <item name="android:layout_marginBottom">8dp</item>
     </style>
-    <!-- The projector is 1280x720 and blurry: nothing smaller than 21sp (28 px). -->
+    <!-- The projector picture is soft: nothing smaller than 21sp. -->
     <style name="Row">
         <item name="android:background">@drawable/row_bg</item>
         <item name="android:focusable">true</item>
