@@ -4,9 +4,6 @@ const fs = require('fs');
 const dgram = require('dgram');
 const os = require('os');
 
-const WILL = 2;
-const SEEN = 4;
-
 /** Same number as String.hashCode() on the projector: both sides must name an episode alike. */
 function hash(s) {
   let h = 0;
@@ -180,4 +177,4 @@ function discover(port = 8377, wait = 2500) {
   });
 }
 
-module.exports = { Store, hash, discover, normalize, WILL, SEEN };
+module.exports = { Store, hash, discover, normalize };

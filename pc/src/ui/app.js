@@ -17,8 +17,10 @@ const clock = (sec) => {
   const t = Math.max(0, Math.floor(sec)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
-const WILL = 2, SEEN = 4;
-const LIST = { [WILL]: 'Заплановано', [SEEN]: 'Подивився' };
+const WILL = 2, WATCH = 3, SEEN = 4; // numbers of anitube.in.ua
+const LIST = { [WATCH]: 'Переглядаю', [WILL]: 'Заплановано', [SEEN]: 'Подивився' };
+const STATUSES = [WATCH, WILL, SEEN];
+const PAGE_OF = { watch: WATCH, will: WILL, seen: SEEN };
 const PERIODS = [[0, 'Весь час'], [1, 'Сьогодні'], [7, 'Тиждень'], [30, 'Місяць'], [90, '3 місяці'], [365, 'Рік']];
 
 let S = null; // everything saved, see Store.view()
@@ -70,12 +72,12 @@ function draw() {
   if (here.scroll) requestAnimationFrame(() => { view.scrollTop = here.scroll; });
 }
 
-const NAV = [['continue', 'Дивлюся'], ['new', 'Новинки'], ['season', 'Сезони'], ['will', 'Заплановано'], ['seen', 'Подивився']];
+const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився']];
 function drawNav() {
   const count = (st) => Object.values(S.list).filter((x) => x.status === st).length;
   $('#nav').replaceChildren(
     ...NAV.map(([n, t]) => el('button', { 'aria-current': here.name === n ? 'page' : null, onclick: () => { if (here.name !== n) go({ name: n }); } },
-      t, n === 'will' ? el('small', {}, count(WILL)) : n === 'seen' ? el('small', {}, count(SEEN)) : null)),
+      t, PAGE_OF[n] ? el('small', {}, count(PAGE_OF[n])) : null)),
     el('button', { onclick: settings }, 'Налаштування'));
   const b = $('#syncState');
   b.className = 'sync' + (!S.sync.url ? '' : S.sync.error ? ' bad' : ' on');
@@ -104,9 +106,9 @@ function card(a, opt = {}) {
 function cardMenu(e, a, opt) {
   const st = statusOf(a.id);
   const items = [['Відкрити', () => go({ name: 'anime', a, play: opt.p })]];
-  for (const s of [WILL, SEEN]) if (st !== s) items.push([`Додати в «${LIST[s]}»`, () => setList(a, s)]);
+  for (const s of STATUSES) if (st !== s) items.push([`Додати в «${LIST[s]}»`, () => setList(a, s)]);
   if (st) items.push([`Прибрати з «${LIST[st]}»`, () => setList(a, 0)]);
-  if (opt.history) items.push(['Прибрати з «Дивлюся»', async () => { await api.unhistory(a.url); await reload(); draw(); }]);
+  if (opt.history) items.push(['Прибрати з «Продовжити»', async () => { await api.unhistory(a.url); await reload(); draw(); }]);
   openMenu(e.clientX, e.clientY, items);
 }
 function openMenu(x, y, items) {
@@ -155,7 +157,7 @@ const cached = async (k, f) => {
 
 const PAGES = {
   continue() {
-    view.append(heading('Дивлюся'));
+    view.append(heading('Продовжити'));
     if (!S.history.length) return view.append(note('Тут з\'явиться те, що ти почав дивитися на ПК або на проекторі.'));
     view.append(el('div', { class: 'grid' }, S.history.map((a) => {
       const p = progressOf(a.p);
@@ -207,6 +209,7 @@ const PAGES = {
     fillGrid(() => cached(h.tag + h.sort, () => Site.season(h.tag, h.sort)), 'За цей сезон поки нічого немає.');
   },
 
+  watch: (h) => listPage(h, WATCH),
   will: (h) => listPage(h, WILL),
   seen: (h) => listPage(h, SEEN),
 
@@ -273,7 +276,7 @@ async function animePage(h) {
     const cur = pickSource();
     const src = d.sources[cur];
     const st = statusOf(item.id);
-    const lists = [WILL, SEEN].map((s) => el('button', { 'aria-pressed': st === s, onclick: async () => { await api.list(item, st === s ? 0 : s); await reload(); drawNav(); render(); } }, LIST[s]));
+    const lists = STATUSES.map((s) => el('button', { 'aria-pressed': st === s, onclick: async () => { await api.list(item, st === s ? 0 : s); await reload(); drawNav(); render(); } }, LIST[s]));
     const out = [el('h1', {}, item.title)];
     if (!src) {
       out.push(el('div', { class: 'actions' }, lists), note('Серій поки немає, або сайт показує їх лише після входу.'));
@@ -579,7 +582,7 @@ $('#searchForm').onsubmit = (e) => {
     if (rateNow) S.settings.rate = rateNow;
     drawNav();
     if (P) return drawRail();
-    if (['continue', 'will', 'seen'].includes(here.name)) { here.scroll = view.scrollTop; draw(); }
+    if ((here.name === 'continue' || PAGE_OF[here.name])) { here.scroll = view.scrollTop; draw(); }
     else here.render?.();
   });
   if (!S.history.length) here = { name: 'new' };

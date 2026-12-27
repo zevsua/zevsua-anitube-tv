@@ -36,7 +36,7 @@ object Account {
                 Store.accountName = it
                 Store.accountCookies = Net.exportCookies()
                 Store.lastSync = 0
-                Store.firstSyncDone = false
+                Store.broughtLists = emptySet()
             }.onFailure { Net.clearCookies() }
             done(r)
         }
@@ -47,7 +47,7 @@ object Account {
         Store.accountName = null
         Store.accountCookies = emptySet()
         Store.lastSync = 0
-        Store.firstSyncDone = false
+        Store.broughtLists = emptySet()
     }
 
     private fun send(e: Lists.Entry) {
@@ -89,14 +89,16 @@ object Account {
         Bg.run({
             val home = Jsoup.parse(Net.get(Net.BASE + "/"))
             if (userName(home) == null) throw SessionExpired()
-            loadList(user, "will").map { it to Lists.WILL } + loadList(user, "seen").map { it to Lists.SEEN }
+            loadList(user, "watch").map { it to Lists.WATCH } + loadList(user, "will").map { it to Lists.WILL } +
+                    loadList(user, "seen").map { it to Lists.SEEN }
         }) { r ->
             if (name != user) { syncing = false; return@run }
             if (r.exceptionOrNull() is SessionExpired) { syncing = false; done?.invoke(Result.failure(r.exceptionOrNull()!!)); return@run }
             val now = System.currentTimeMillis()
-            val m = Lists.merge(Lists.all(), r.getOrNull(), !Store.firstSyncDone, now)
+            val brought = Store.broughtLists
+            val m = Lists.merge(Lists.all(), r.getOrNull(), { "$it" !in brought }, now)
             Lists.replace(m.entries)
-            if (r.isSuccess) { Store.firstSyncDone = true; Store.lastSync = now }
+            if (r.isSuccess) { Store.broughtLists = Lists.STATUSES.map { "$it" }.toSet(); Store.lastSync = now }
             push(m.push) { err ->
                 syncing = false
                 Store.accountCookies = Net.exportCookies()

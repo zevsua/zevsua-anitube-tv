@@ -35,13 +35,13 @@ class AccountActivity : TvActivity() {
         for (v in listOf<View>(user, password, findViewById(R.id.btnLogin))) v.visibility = if (on) View.GONE else View.VISIBLE
         for (id in listOf(R.id.btnSync, R.id.btnLogout)) findViewById<View>(id).visibility = if (on) View.VISIBLE else View.GONE
         info.text = note ?: if (on) counts() else
-            "Списки «Заплановано» і «Подивився» будуть спільні з сайтом. Пароль на проекторі не зберігається."
+            "Списки «Переглядаю», «Заплановано» і «Подивився» будуть спільні з сайтом. Пароль на проекторі не зберігається."
     }
 
     private fun counts(): String {
         val all = Lists.all()
         val waiting = all.count { it.dirty }
-        return "Заплановано: ${all.count { it.status == Lists.WILL }}, подивився: ${all.count { it.status == Lists.SEEN }}" +
+        return Lists.STATUSES.joinToString(", ") { s -> "${Lists.name(s)}: ${all.count { it.status == s }}" } +
                 if (waiting > 0) "\nЩе не передано на сайт: $waiting" else ""
     }
 

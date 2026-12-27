@@ -4,11 +4,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 
-/** "Заплановано" and "Подивився". Status codes are the ones anitube.in.ua uses for its own lists. */
+/** "Переглядаю", "Заплановано" and "Подивився". Status codes are the ones anitube.in.ua uses for its own lists. */
 object Lists {
     const val NONE = 0
     const val WILL = 2
+    const val WATCH = 3
     const val SEEN = 4
+    /** in the order of the menus */
+    val STATUSES = listOf(WATCH, WILL, SEEN)
 
     data class Entry(
         val id: Int,
@@ -29,6 +32,7 @@ object Lists {
     private var cache: ArrayList<Entry>? = null
 
     fun name(status: Int): String? = when (status) {
+        WATCH -> "Переглядаю"
         WILL -> "Заплановано"
         SEEN -> "Подивився"
         else -> null
@@ -131,7 +135,7 @@ object Lists {
      * Joins local lists with the ones from the site. Never deletes anything locally: a half-loaded
      * page must not wipe the lists. remote = null when the site lists could not be read.
      */
-    fun merge(local: List<Entry>, remote: List<Pair<AnimeItem, Int>>?, firstSync: Boolean, now: Long): Merge {
+    fun merge(local: List<Entry>, remote: List<Pair<AnimeItem, Int>>?, firstSync: (Int) -> Boolean, now: Long): Merge {
         if (remote == null) return Merge(local, local.filter { it.dirty && !it.offline })
         val byId = LinkedHashMap<Int, Pair<AnimeItem, Int>>()
         remote.forEach { if (it.first.id != 0) byId[it.first.id] = it }
@@ -142,14 +146,14 @@ object Lists {
             when {
                 !e.dirty -> out.add(if (r != null && r.second != e.status) e.copy(status = r.second, added = now) else e)
                 r != null && r.second == e.status -> out.add(e.copy(dirty = false, offline = false))
-                // planned on the projector before logging in, but already watched on the site
-                e.offline && r != null && r.second == SEEN -> out.add(e.copy(status = SEEN, added = 0, dirty = false, offline = false))
+                // chosen on the projector before logging in, but further along on the site (planned < watching < seen)
+                e.offline && r != null && e.status != NONE && r.second > e.status -> out.add(e.copy(status = r.second, added = 0, dirty = false, offline = false))
                 e.status == NONE && r == null -> {}
                 else -> { out.add(e); push.add(e) }
             }
         }
         for ((item, status) in byId.values) {
-            out.add(Entry(item.id, item.title, item.url, item.poster, status, if (firstSync) 0 else now, false, false))
+            out.add(Entry(item.id, item.title, item.url, item.poster, status, if (firstSync(status)) 0 else now, false, false))
         }
         return Merge(out, push)
     }

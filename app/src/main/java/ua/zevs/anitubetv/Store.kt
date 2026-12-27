@@ -32,9 +32,11 @@ object Store {
         get() = acc.getLong("last_sync", 0)
         set(v) = acc.edit().putLong("last_sync", v).apply()
 
-    var firstSyncDone: Boolean
-        get() = acc.getBoolean("first_sync_done", false)
-        set(v) = acc.edit().putBoolean("first_sync_done", v).apply()
+    /** which lists were already brought from the site; what comes the first time has no date */
+    var broughtLists: Set<String>
+        get() = acc.getStringSet("brought_lists", null)
+            ?: if (acc.getBoolean("first_sync_done", false)) setOf("${Lists.WILL}", "${Lists.SEEN}") else emptySet()
+        set(v) = acc.edit().putStringSet("brought_lists", v).apply()
 
     // ---- syncing with the PC
     var syncUrl: String?

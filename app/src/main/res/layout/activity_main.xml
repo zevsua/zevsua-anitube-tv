@@ -16,7 +16,7 @@
         <TextView
             android:id="@+id/tabContinue"
             style="@style/Tab"
-            android:text="Дивлюся" />
+            android:text="Продовжити" />
 
         <TextView
             android:id="@+id/tabNew"
@@ -27,6 +27,11 @@
             android:id="@+id/tabSeasons"
             style="@style/Tab"
             android:text="Сезони" />
+
+        <TextView
+            android:id="@+id/tabWatch"
+            style="@style/Tab"
+            android:text="Переглядаю" />
 
         <TextView
             android:id="@+id/tabWill"

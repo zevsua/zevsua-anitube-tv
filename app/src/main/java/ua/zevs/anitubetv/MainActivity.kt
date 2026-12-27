@@ -21,9 +21,12 @@ import java.util.Locale
 
 class MainActivity : TvActivity() {
 
-    private enum class Tab(val id: Int) {
-        CONTINUE(R.id.tabContinue), NEW(R.id.tabNew), SEASONS(R.id.tabSeasons), WILL(R.id.tabWill),
-        SEEN(R.id.tabSeen), SEARCH(R.id.tabSearch)
+    /** [status]: which of my lists the tab shows */
+    private enum class Tab(val id: Int, val status: Int = Lists.NONE) {
+        CONTINUE(R.id.tabContinue), NEW(R.id.tabNew), SEASONS(R.id.tabSeasons), WATCH(R.id.tabWatch, Lists.WATCH),
+        WILL(R.id.tabWill, Lists.WILL), SEEN(R.id.tabSeen, Lists.SEEN), SEARCH(R.id.tabSearch);
+
+        val mine get() = status != Lists.NONE
     }
 
     private lateinit var tabs: TabsRow
@@ -69,8 +72,7 @@ class MainActivity : TvActivity() {
         findViewById<View>(R.id.tabContinue).setOnClickListener { showContinue() }
         findViewById<View>(R.id.tabNew).setOnClickListener { showLatest() }
         findViewById<View>(R.id.tabSeasons).setOnClickListener { showSeason(season.ifBlank { Anitube.seasons(1).first() }) }
-        findViewById<View>(R.id.tabWill).setOnClickListener { showMyList(Tab.WILL) }
-        findViewById<View>(R.id.tabSeen).setOnClickListener { showMyList(Tab.SEEN) }
+        Tab.values().filter { it.mine }.forEach { t -> findViewById<View>(t.id).setOnClickListener { showMyList(t) } }
         findViewById<View>(R.id.tabSearch).setOnClickListener { askSearch() }
         findViewById<View>(R.id.tabSettings).setOnClickListener { showSettings(this) }
         filter.setOnClickListener { if (tab == Tab.SEASONS) askSeason() else if (tab == Tab.SEARCH) askSearch() else askPeriod() }
@@ -108,7 +110,7 @@ class MainActivity : TvActivity() {
             refreshLocal(Store.history()) { it.info ?: "" }
             if (items.isNotEmpty()) message.visibility = View.GONE
         }
-        if (tab == Tab.WILL || tab == Tab.SEEN) fillMyList(focus = false)
+        if (tab.mine) fillMyList(focus = false)
     }
 
     /** Back: list -> tabs -> exit. */
@@ -213,9 +215,7 @@ class MainActivity : TvActivity() {
         }
     }
 
-    // ---- "Заплановано" / "Подивився"
-
-    private val listStatus get() = if (tab == Tab.WILL) Lists.WILL else Lists.SEEN
+    // ---- my lists
 
     private fun showMyList(t: Tab) {
         open(t, "")
@@ -225,12 +225,12 @@ class MainActivity : TvActivity() {
 
     private fun fillMyList(focus: Boolean) {
         filter.text = "Додано: " + periodName(Store.listDays) + if (Store.listNewestFirst) ", спершу нові" else ", спершу давні"
-        val entries = Lists.filter(Lists.all(), listStatus, Store.listDays, Store.listNewestFirst)
+        val entries = Lists.filter(Lists.all(), tab.status, Store.listDays, Store.listNewestFirst)
         val byId = entries.associateBy { it.id }
         message.visibility = View.GONE
         refreshLocal(entries.map { it.item() }, focus) { dateName(byId.getValue(it.id).added) }
         if (entries.isEmpty()) {
-            val any = Lists.all().any { it.status == listStatus }
+            val any = Lists.all().any { it.status == tab.status }
             showMessage(
                 if (any) "За цей час нічого не додано. Вибери інший період у фільтрі вище."
                 else "Список порожній. Утримуй OK на будь-якому аніме, щоб додати його сюди.", focusable = false
@@ -271,18 +271,18 @@ class MainActivity : TvActivity() {
     private fun onSynced(r: Result<Unit>) {
         if (isDestroyed) return
         r.exceptionOrNull()?.let { if (it is Account.SessionExpired) Toast.makeText(this, it.message, Toast.LENGTH_LONG).show() }
-        if (tab == Tab.WILL || tab == Tab.SEEN) fillMyList(focus = false)
+        if (tab.mine) fillMyList(focus = false)
     }
 
     /** Long OK on a title. */
     private fun askItem(pos: Int) {
         val item = items.getOrNull(pos) ?: return
         val inHistory = tab == Tab.CONTINUE
-        askList(this, item, if (inHistory) "Прибрати з «Дивлюся»" else null, {
+        askList(this, item, if (inHistory) "Прибрати з «Продовжити»" else null, {
             Store.removeHistory(item.url)
             Sync.run()
             refreshLocal(Store.history()) { it.info ?: "" }
-        }) { if (tab == Tab.WILL || tab == Tab.SEEN) fillMyList(focus = false) }
+        }) { if (tab.mine) fillMyList(focus = false) }
     }
 
     // ---------------------------------------------------------------- preview
@@ -379,7 +379,7 @@ class MainActivity : TvActivity() {
                     if (e != null) Toast.makeText(a, "На сайт поки не передано, спробую пізніше", Toast.LENGTH_LONG).show()
                 }
             }
-            for (s in listOf(Lists.WILL, Lists.SEEN))
+            for (s in Lists.STATUSES)
                 actions.add(Row(Lists.name(s)!!, if (s == cur) "✓" else "") to { put(s) })
             if (cur != Lists.NONE) actions.add(Row("Прибрати зі списку") to { put(Lists.NONE) })
             if (extra != null && onExtra != null) actions.add(Row(extra) to onExtra)
