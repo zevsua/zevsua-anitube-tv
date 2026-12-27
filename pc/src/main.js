@@ -23,6 +23,8 @@ const send = (ch, v) => { if (win && !win.isDestroyed()) win.webContents.send(ch
 /** The longest video of a frame: ads are short and must not count as watching. */
 const FIND = `(()=>{let b=null;for(const v of document.querySelectorAll('video'))if(v.duration>60&&(!b||v.duration>b.duration))b=v;return b})()`;
 const STATE = `(()=>{const v=${FIND};return v?{pos:v.currentTime,dur:v.duration,paused:v.paused,ended:v.ended,rate:v.playbackRate,h:v.videoHeight,w:v.videoWidth}:null})()`;
+/** The player shows its ad in a separate short video before the episode. We wait for its end. */
+const AD = `[...document.querySelectorAll('video')].some(v=>v.duration>0&&v.duration<=60&&!v.paused&&!v.ended)`;
 const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
 const COMMANDS = {
   seekTo: (x) => `v.currentTime=Math.min(Math.max(0,${num(x)}),v.duration-1)`,
@@ -42,6 +44,7 @@ async function videoState() {
   let best = null;
   for (const f of frames()) {
     try {
+      if (await f.executeJavaScript(AD)) return { f, s: { ad: true } };
       const s = await f.executeJavaScript(STATE);
       if (s && (!best || s.dur > best.s.dur)) best = { f, s };
     } catch (_) { /* the frame went away */ }
@@ -52,7 +55,7 @@ async function videoState() {
 async function command(name, value) {
   const make = Object.prototype.hasOwnProperty.call(COMMANDS, name) ? COMMANDS[name] : null;
   const best = make && await videoState();
-  if (!best) return null;
+  if (!best || best.s.ad) return null;
   await best.f.executeJavaScript(`(async()=>{const v=${FIND};if(v){${make(value)}}})()`, true).catch(() => {});
   return (await videoState())?.s ?? null;
 }

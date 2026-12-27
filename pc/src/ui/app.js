@@ -352,6 +352,8 @@ async function play(source, index, at) {
   P.last = null;
   P.ready = false;
   P.ended = false;
+  P.settle = 0;
+  P.opened0 = 0;
   P.nudges = 0;
   P.opened = Date.now();
   const e = cur(), saved = progressOf(e.h);
@@ -397,18 +399,26 @@ async function tick() {
   try {
     const v = await api.video();
     if (P !== now || P.opened !== opened) return;
+    if (v?.ad) { $('#pInfo').textContent = 'реклама плеєра, серія почнеться за мить'; P.opened0 = Date.now(); return; }
     if (!v) {
-      const passed = (Date.now() - P.opened) / 1000;
-      if (passed > 3 + P.nudges * 3 && P.nudges < 4) { P.nudges++; await api.nudge(); }
+      const passed = (Date.now() - (P.opened0 || P.opened)) / 1000;
+      if (passed > 3 + P.nudges * 6 && P.nudges < 4) { P.nudges++; await api.nudge(); }
       if (passed > 25 && P.nudges < 9) { P.nudges = 9; $('#pInfo').textContent = 'Не йде? Вибери інший плеєр у списку справа'; }
       return;
     }
     if (!P.ready) {
       P.ready = true;
-      if (P.at > 0) { await api.command('seekTo', P.at); toast(`Продовжую з ${clock(P.at)}`); }
+      P.settle = 3;
+      // the site's player has its own memory of the place; ours is the one shared with the projector
+      if (Math.abs(v.pos - P.at) > 5) await api.command('seekTo', P.at);
+      if (P.at > 0) toast(`Продовжую з ${clock(P.at)}`);
       if (v.paused) await api.command('play');
       if (setting('rate', 1) !== 1) await api.command('rate', S.settings.rate);
       return;
+    }
+    if (P.settle > 0) {
+      P.settle--;
+      if (Math.abs(v.pos - P.at) > 15) { await api.command('seekTo', P.at); return; }
     }
     P.last = v;
     $('#pInfo').textContent = v.h ? Math.max(v.h, Math.round(v.w * 9 / 16)) + 'p' : '';
@@ -452,7 +462,7 @@ function step(n) {
 }
 async function jump(sec) {
   const v = await api.command('seekBy', sec);
-  if (v) { if (P) P.last = v; toast(`${sec > 0 ? '+' : '−'}${Math.abs(sec)} с, ${clock(v.pos)}`); }
+  if (v) { if (P) { P.last = v; P.settle = 0; } toast(`${sec > 0 ? '+' : '−'}${Math.abs(sec)} с, ${clock(v.pos)}`); }
 }
 const skip = () => jump(setting('skip', 85));
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
