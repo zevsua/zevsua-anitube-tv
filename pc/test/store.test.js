@@ -11,7 +11,11 @@ const run = async (data) => {
   await new Promise((r) => p.stdout.once('data', r));
   return p;
 };
-const stop = (p) => new Promise((r) => { p.once('exit', r); p.kill('SIGTERM'); });
+// Windows has no soft kill: give the server time to write its file
+const stop = async (p) => {
+  if (process.platform === 'win32') await new Promise((r) => setTimeout(r, 1800));
+  await new Promise((r) => { p.once('exit', r); p.kill('SIGTERM'); });
+};
 const a = (id) => ({ id, title: 'Аніме ' + id, url: `https://anitube.in.ua/${id}-x.html`, poster: '' });
 
 test('назва серії збігається з проектором', () => {
@@ -44,7 +48,7 @@ test('два пристрої', async () => {
   // survives restart of the program
   pc.saveNow(); const again = new Store(path.join(dir, 'pc.json')); assert.equal(again.data.list[3].status, 2); assert.equal(again.data.sync.rev, pc.data.sync.rev);
   // server data lost: devices refill it
-  await stop(srv); fs.rmSync(data); srv = await run(data);
+  await stop(srv); fs.rmSync(data, { force: true }); srv = await run(data);
   await pc.sync(); const fresh = new Store(path.join(dir, 'n.json')); fresh.connect(url); await fresh.sync();
   assert.equal(fresh.data.list[2].status, 4); assert.equal(fresh.data.progress[hash('http://v/1')].pos, 200000);
   // wrong clock on a device must not beat newer changes for ever
