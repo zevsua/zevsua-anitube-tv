@@ -48,8 +48,8 @@ jobs:
           node test/update.js next 99.0.0 $my
           if ($LASTEXITCODE) { throw "update" }
           if (Test-Path "$env:LOCALAPPDATA\Programs\*\AniTube.exe") { throw "a second copy" }
-          Stop
 
+          # it is still running near the clock: the installer has to close it by itself
           "--- a folder that already has other files: they must stay"
           New-Item -ItemType Directory 'D:\AniTube відео' | Out-Null
           Set-Content 'D:\AniTube відео\mine.txt' 'mine'
