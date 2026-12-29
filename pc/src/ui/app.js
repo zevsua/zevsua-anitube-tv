@@ -1003,6 +1003,7 @@ $('#searchForm').onsubmit = (e) => {
   api.on('key', playerKey);
   api.on('fullscreen', (on) => { document.body.classList.toggle('fs', on); if (on) peek(); });
   api.on('update', drawUpdate);
+  drawUpdate(await api.updateState()); // the check may have been quicker than this window
   api.on('flush', async () => {
     try { await saveNow(); } catch (_) {}
     api.flushed();

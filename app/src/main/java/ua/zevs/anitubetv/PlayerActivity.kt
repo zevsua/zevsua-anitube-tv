@@ -528,7 +528,7 @@ class PlayerActivity : TvActivity() {
         if (id != 0 && currentUrl != null) {
             rows.add((if (markFrom < 0) Row("Опенінг починається тут", clock(here * 1000L)) else Row("Опенінг закінчується тут", clock(here * 1000L))) to { markOpening(here) })
             opening()?.let { o ->
-                rows.add(Row("Пропускати опенінг самому", if (o.auto) "так" else "ні") to { Store.setOpening(id, Store.Opening(o.a, o.b, !o.auto, 0)); toast(if (o.auto) "Не пропускатиму" else "Пропускатиму сам") })
+                rows.add(Row("Автопропуск опенінгу", if (o.auto) "так" else "ні") to { Store.setOpening(id, Store.Opening(o.a, o.b, !o.auto, 0)); toast(if (o.auto) "Не пропускатиму" else "Пропускатиму сам") })
                 rows.add(Row("Забути позначки опенінгу") to { Store.setOpening(id, null); toast("Позначки прибрано") })
             }
         }

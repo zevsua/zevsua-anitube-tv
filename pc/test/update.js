@@ -37,6 +37,7 @@ async function ask(expression) {
   let text = '';
   for (let i = 0; i < 40 && !text.includes(version); i++) { await wait(1000); text = await ask("document.querySelector('#update').hidden ? '' : document.querySelector('#update').textContent").catch(() => '') || ''; }
   console.log('button:', text);
+  if (!text.includes(version)) console.log('state', JSON.stringify(await ask('Promise.all([api.updateState(), api.checkUpdate()])').catch(String)));
   if (!text.includes(version)) throw new Error('the program does not see the newer version');
   await ask("document.querySelector('#update').click()");
   for (let i = 0; i < 90; i++) {

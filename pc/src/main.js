@@ -303,6 +303,7 @@ app.whenReady().then(() => {
   handle('version', () => app.getVersion());
   handle('checkUpdate', () => updates.check());
   handle('update', () => updates.install());
+  handle('updateState', () => updates.state());
 
   handle('setting', (k, v) => {
     const allowed = ['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate'];

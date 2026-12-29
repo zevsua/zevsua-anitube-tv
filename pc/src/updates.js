@@ -43,4 +43,4 @@ async function install() {
   } catch (_) { set({ percent: null, error: 'Не вдалося завантажити оновлення' }); }
 }
 
-module.exports = { start, check, install };
+module.exports = { start, check, install, state: () => state };
