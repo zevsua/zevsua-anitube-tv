@@ -19,16 +19,16 @@ jobs:
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
           $A = [System.Windows.Automation.AutomationElement]; $T = [System.Windows.Automation.TreeScope]
+          Add-Type -Namespace N -Name U -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, string l); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);'
           function Shot($n) { $b = New-Object Drawing.Bitmap 1024, 768; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$pwd\shot$n.png") }
           $p = Start-Process (Get-ChildItem dist/AniTube-PC-*.exe | Select-Object -First 1).FullName -PassThru
           Start-Sleep 12
           function Win { $A::RootElement.FindAll($T::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match 'AniTube' -and $_.Current.ClassName -eq '#32770' } | Select-Object -First 1 }
           function Show($w) { "WINDOW: " + $w.Current.Name; $w.FindAll($T::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { "UI: [" + $_.Current.ClassName + "] " + $_.Current.Name + " enabled=" + $_.Current.IsEnabled } }
-          function Press($w, $id) { $c = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, $id); $b = $w.FindFirst($T::Descendants, $c); $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+          function Press($w, $id) { [void][N.U]::PostMessage([N.U]::GetDlgItem([IntPtr]$w.Current.NativeWindowHandle, 1), 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) }
           $w = Win; Show $w; Shot 1
           $e = $w.FindFirst($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, 'Edit')))
-          "EDIT: " + $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-          $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('D:\Games UI')
+          [void][N.U]::SendMessage([IntPtr]$e.Current.NativeWindowHandle, 0xC, [IntPtr]::Zero, 'D:\Games UI')
           Press $w '1'
           Start-Sleep 45
           $w = Win; Show $w; Shot 2
@@ -38,4 +38,5 @@ jobs:
           "RUNNING: " + (Get-Process AniTube -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | Select-Object -First 1).Path
           Shot 3
       - uses: actions/upload-artifact@v4
+        if: always()
         with: { name: shots, path: pc/shot*.png }
