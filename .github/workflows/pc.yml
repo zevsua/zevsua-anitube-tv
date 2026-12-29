@@ -62,11 +62,15 @@ jobs:
           if (Test-Path 'D:\AniTube відео\AniTube\AniTube.exe') { throw "not uninstalled" }
 
           "--- the version from before the choice of a folder updates to this one"
-          try { Invoke-WebRequest https://github.com/zevsua/zevsua-anitube-tv/releases/download/pc-latest/AniTube-PC-1.4.1.exe -OutFile old.exe } catch { "no old version, skipped"; exit 0 }
+          try { Invoke-WebRequest https://github.com/zevsua/zevsua-anitube-tv/releases/download/pc-latest/AniTube-PC-1.4.1.exe -OutFile old.exe } catch { throw "no old version to try" }
           Setup "$pwd\old.exe"
           node test/update.js next 99.0.0
           if ($LASTEXITCODE) { throw "update of the old version" }
           Stop
+
+          "--- the cross of the window"
+          node test/close.js "$env:LOCALAPPDATA\Programs\anitube-pc\AniTube.exe"
+          if ($LASTEXITCODE) { throw "closing" }
       - uses: actions/upload-artifact@v4
         with:
           name: anitube-pc

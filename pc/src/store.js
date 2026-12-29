@@ -20,6 +20,7 @@ class Store {
     this.serverOld = false;
     this.data = {
       progress: {}, history: {}, source: {}, list: {}, opening: {}, settings: {},
+      friends: {}, // lists of other people from the site: {name: {t, ts, items}}
       fresh: {}, // episodes that appeared since the last look, see freshCheck()
       sync: { url: '', id: '', rev: 0, last: 0, pending: {} },
       // account of anitube.in.ua: what is still to be told to the site, and which lists were already brought from it
@@ -258,6 +259,10 @@ class Store {
 }
 
 Object.assign(Store.prototype, {
+  // ---- friends
+  friendSave(name, f) { this.data.friends[name] = f; this.save(); },
+  friendRemove(name) { delete this.data.friends[name]; this.save(); },
+
   // ---- new episodes of what is being watched
   /**
    * src: which dub was looked at, eps: its episodes in all players [{s: number, h: [hashes]}]. Returns the ones that were not there before.

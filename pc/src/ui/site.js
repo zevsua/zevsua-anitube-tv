@@ -126,9 +126,10 @@ const Site = (() => {
   const KINDS = { watch: 3, will: 2, seen: 4 };
 
   /** everything in the lists of the account; any failure fails the whole reading */
-  async function lists(user) {
+  async function lists(user, kinds = Object.keys(KINDS), gap = 0) {
     const out = [];
-    for (const [kind, status] of Object.entries(KINDS)) {
+    for (const kind of kinds) {
+      const status = KINDS[kind];
       const known = new Set();
       for (let n = 1, max = 1; n <= Math.min(max, 60); n++) {
         let doc;
@@ -137,6 +138,7 @@ const Site = (() => {
           throw e;
         }
         max = Math.max(max, maxPage(doc));
+        if (gap) await new Promise((r) => setTimeout(r, gap)); // somebody's lists may be long, no need to hurry the site
         const fresh = list(doc).filter((a) => a.id && !known.has(a.id));
         if (!fresh.length) break;
         fresh.forEach((a) => { known.add(a.id); out.push({ id: a.id, title: a.title, url: a.url, poster: a.poster, status }); });

@@ -7,7 +7,8 @@ for (const ch of [
   'setting', 'sync', 'connect', 'discover', 'stream', 'sub', 'video', 'command',
   'nudge', 'fullscreen', 'flushed', 'backup', 'restore', 'version',
   'opening', 'cast', 'login', 'logout', 'siteMerge', 'sitePending', 'siteSent', 'update', 'updateState', 'checkUpdate',
-  'freshDue', 'freshCheck', 'freshClear', 'notify', 'wheel'
+  'freshDue', 'freshCheck', 'freshClear', 'notify', 'wheel',
+  'quit', 'friends', 'friendSave', 'friendRemove'
 ]) api[ch] = call(ch);
 api.on = (ch, f) => {
   if (['store', 'key', 'fullscreen', 'flush', 'update', 'check', 'hide', 'open'].includes(ch)) ipcRenderer.on(ch, (_e, v) => f(v));

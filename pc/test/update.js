@@ -5,11 +5,13 @@ const http = require('http'), fs = require('fs'), path = require('path'), { spaw
 const [dir, version, place] = process.argv.slice(2);
 const home = place || path.join(process.env.LOCALAPPDATA, 'Programs', 'anitube-pc');
 const exe = path.join(home, 'AniTube.exe');
+let older = '98.0.0';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const installed = () => { try { return execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item '${exe}').VersionInfo.ProductVersion`]).toString().trim(); } catch (_) { return ''; } };
 
 http.createServer((q, r) => {
   const f = path.join(dir, path.basename(decodeURIComponent(q.url.split('?')[0])));
+  if (older && f.endsWith('.yml')) return r.end(fs.readFileSync(f, 'utf8').split(version).join(older)); // the button first sees a version that will not be the last
   if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
   const size = fs.statSync(f).size, m = /^bytes=(\d+)-(\d*)$/.exec(q.headers.range || '');
   const a = m ? Number(m[1]) : 0, b = m && m[2] ? Number(m[2]) : size - 1;
@@ -35,10 +37,11 @@ async function ask(expression) {
   fs.writeFileSync(yml, 'provider: generic\nurl: http://127.0.0.1:9999/\nupdaterCacheDirName: anitube-pc-updater\n');
   spawn(exe, ['--remote-debugging-port=9222'], { detached: true, stdio: 'ignore' }).unref();
   let text = '';
-  for (let i = 0; i < 40 && !text.includes(version); i++) { await wait(1000); text = await ask("document.querySelector('#update').hidden ? '' : document.querySelector('#update').textContent").catch(() => '') || ''; }
+  for (let i = 0; i < 40 && !text.includes(older); i++) { await wait(1000); text = await ask("document.querySelector('#update').hidden ? '' : document.querySelector('#update').textContent").catch(() => '') || ''; }
   console.log('button:', text);
-  if (!text.includes(version)) console.log('state', JSON.stringify(await ask('Promise.all([api.updateState(), api.checkUpdate()])').catch(String)));
-  if (!text.includes(version)) throw new Error('the program does not see the newer version');
+  if (!text.includes(older)) console.log('state', JSON.stringify(await ask('Promise.all([api.updateState(), api.checkUpdate()])').catch(String)));
+  if (!text.includes(older)) throw new Error('the program does not see the newer version');
+  older = '';
   await ask("document.querySelector('#update').click()");
   for (let i = 0; i < 90; i++) {
     await wait(2000);
