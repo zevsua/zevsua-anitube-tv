@@ -84,9 +84,8 @@ const Site = (() => {
     q.set('sort', o.sort || 'rating');
     q.set('dir', 'desc');
     if (n > 1) q.set('page', n);
-    const doc = parse(await page('/pidbirka/?' + q));
-    // past the end the site shows some page again
-    return n > 1 && n > maxPage(doc) ? [] : list(doc);
+    // past the end the site shows the last page again, the grid notices that by itself
+    return list(parse(await page('/pidbirka/?' + q)));
   }
 
   // ---- account
