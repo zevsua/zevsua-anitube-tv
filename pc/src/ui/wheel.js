@@ -63,7 +63,7 @@ function wheelRemove(id) {
   saveWheel();
 }
 
-function wheelPage() {
+function wheelPage(h) {
   const w = wheelData();
   const mine = ticket;
   const canvas = el('canvas', { role: 'img', 'aria-label': 'Колесо' });
@@ -198,7 +198,7 @@ function wheelPage() {
     const order = [...w.items].sort((a, b) => (a.out ? 1 : 0) - (b.out ? 1 : 0) || b.out - a.out); // who left last stands higher
     list.replaceChildren(...order.map((x) => el('div', { class: 'witem' + (x.out ? ' gone' : '') },
       el('i', { style: `background:${WHEEL_COLORS[x.c % WHEEL_COLORS.length]}` }),
-      el('span', { class: 'wt', title: x.title }, x.title),
+      x.url ? withPeek(el('button', { class: 'wt', disabled: busy, onclick: () => go({ name: 'anime', a: x }) }, x.title), x) : el('span', { class: 'wt', title: x.title }, x.title),
       el('small', { title: x.out ? 'Вибуло' : 'Шанс перемогти' }, x.out ? 'вибуло' : percent(ch.get(x.id))),
       w.points ? el('input', { type: 'number', min: 1, max: 100000, value: x.points, disabled: busy, 'aria-label': `Очки: ${x.title}`,
         onchange: (e) => { x.points = Math.min(100000, Math.max(1, Math.round(Number(e.target.value)) || 1)); saveWheel(); now = null; rows(); paint(); } }) : null,
@@ -230,24 +230,27 @@ function wheelPage() {
   // ---- adding
   let asked = 0, typing = null;
   const input = el('input', { type: 'text', placeholder: 'Назва аніме', 'aria-label': 'Додати аніме в колесо', spellcheck: 'false', autocomplete: 'off',
-    oninput: () => { clearTimeout(typing); typing = setTimeout(look, 450); }, onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); found.hidden = true; input.value = ''; } } });
+    oninput: () => { clearTimeout(typing); typing = setTimeout(look, 450); }, onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); found.hidden = true; input.value = h.q = ''; } } });
   async function look() {
     clearTimeout(typing);
     const q = input.value.trim(), me = ++asked;
+    h.q = q; // still there after a look at the page of an anime
     if (q.length < 2) { found.hidden = true; return; }
-    const own = el('button', { type: 'button', onclick: () => put({ id: -Date.now(), title: q }) }, el('i', {}), el('span', {}, `Додати просто як текст: «${q}»`));
+    const own = el('button', { type: 'button', class: 'add', onclick: () => put({ id: -Date.now(), title: q }) }, el('i', {}), el('span', {}, `Додати просто як текст: «${q}»`));
     found.hidden = false;
     found.replaceChildren(el('p', { class: 'sub' }, 'Шукаю…'), own);
     let items = [], bad = '';
     try { items = (await cached(`?${q}#1`, () => Site.search(q, 1))).slice(0, 30); } catch (e) { bad = fail(e) + '.'; }
     if (me !== asked || mine !== ticket) return;
-    found.replaceChildren(...items.map((a) => el('button', { type: 'button', class: inWheel(a.id) ? 'has' : '', onclick: (e) => { put(a); e.currentTarget.classList.add('has'); } }, a.poster ? el('img', { src: a.poster, alt: '', loading: 'lazy' }) : el('i', {}), el('span', {}, a.title))),
+    found.replaceChildren(...items.map((a) => withPeek(el('div', { class: 'fitem' },
+      el('button', { type: 'button', class: 'add' + (inWheel(a.id) ? ' has' : ''), onclick: (e) => { put(a); e.currentTarget.classList.add('has'); } }, a.poster ? el('img', { src: a.poster, alt: '', loading: 'lazy' }) : el('i', {}), el('span', {}, a.title)),
+      el('button', { type: 'button', class: 'link', onclick: () => { if (!wheelSpin) go({ name: 'anime', a }); } }, 'Сторінка')), a)),
       items.length ? '' : el('p', { class: 'sub' }, bad || 'На сайті не знайшлося.'), own);
   }
   function put(a) {
     if (wheelSpin) return;
     if (!wheelAdd([a])) { if (inWheel(a.id)) toast('Уже на колесі'); return; }
-    if (a.id < 0) { input.value = ''; found.hidden = true; }
+    if (a.id < 0) { input.value = h.q = ''; found.hidden = true; }
     prize.hidden = true; now = null;
     controls(); paint();
   }
@@ -258,4 +261,5 @@ function wheelPage() {
     el('div', { class: 'wright' }, opts, el('form', { class: 'wadd', onsubmit: (e) => { e.preventDefault(); look(); } }, input, found), list)));
   controls();
   paint();
+  if (h.q) { input.value = h.q; look(); }
 }
