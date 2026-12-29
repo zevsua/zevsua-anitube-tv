@@ -24,4 +24,15 @@ open class TvActivity : Activity() {
             super.attachBaseContext(newBase)
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        Store.init(this)
+        Cast.show(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Cast.hide(this)
+    }
 }

@@ -1,0 +1,72 @@
+name: Build PC
+
+on:
+  push:
+    paths: [ "pc/**", "server/**", ".github/workflows/pc.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: pc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - name: The program starts
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/win-unpacked/AniTube.exe -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { throw "exited with $($p.ExitCode)" }
+          $w = Get-Process AniTube | Where-Object MainWindowTitle
+          if (-not $w) { throw "no window" }
+          "Window: $($w.MainWindowTitle)"
+          Get-Process AniTube | Stop-Process -Force
+      - name: The program updates itself
+        shell: pwsh
+        run: |
+          npx electron-builder --win --publish never "-c.extraMetadata.version=99.0.0" "-c.directories.output=next"
+          if ($LASTEXITCODE) { throw "build" }
+          $setup = Get-ChildItem dist/AniTube-PC-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList /S -Wait
+          node test/update.js next 99.0.0
+          if ($LASTEXITCODE) { throw "update" }
+          Get-Process AniTube | Stop-Process -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anitube-pc
+          path: |
+            pc/dist/*.exe
+            pc/dist/*.blockmap
+            pc/dist/latest.yml
+
+  # Only what is merged into main reaches the installed programs: they look into this release.
+  release:
+    needs: windows
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: anitube-pc
+          path: files
+      - run: |
+          gh release view pc-latest >/dev/null 2>&1 || gh release create pc-latest --target "$GITHUB_SHA" --latest=false --title "AniTube для ПК" --notes "Програма для Windows. Встановлена програма бере оновлення звідси."
+          gh release upload pc-latest files/*.exe files/*.blockmap --clobber
+          # last, so that nobody is told about files that are not there yet
+          gh release upload pc-latest files/latest.yml --clobber

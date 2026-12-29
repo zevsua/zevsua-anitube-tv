@@ -1,71 +1,22 @@
 package ua.zevs.anitubetv
 
+import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
-private fun View.focusZoom(scale: Float = 1.06f) {
-    setOnFocusChangeListener { v, has ->
-        v.animate().scaleX(if (has) scale else 1f).scaleY(if (has) scale else 1f).setDuration(120).start()
-    }
-}
+/** [color] normally, dark while the line is focused (focused = yellow background). */
+private fun View.focusable(color: Int) = ColorStateList(
+    arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+    intArrayOf(context.getColor(R.color.bg), color)
+)
 
-class AnimeAdapter(
-    private val onClick: (AnimeItem) -> Unit,
-    private val onLongClick: ((AnimeItem) -> Unit)? = null,
-    private val onNearEnd: (() -> Unit)? = null
-) : RecyclerView.Adapter<AnimeAdapter.VH>() {
-
-    val items = ArrayList<AnimeItem>()
-
-    fun set(list: List<AnimeItem>) {
-        items.clear(); items.addAll(list); notifyDataSetChanged()
-    }
-
-    fun add(list: List<AnimeItem>) {
-        val start = items.size
-        val known = items.map { it.url }.toHashSet()
-        val fresh = list.filter { it.url !in known }
-        items.addAll(fresh); notifyItemRangeInserted(start, fresh.size)
-    }
-
-    class VH(v: View) : RecyclerView.ViewHolder(v) {
-        val poster: ImageView = v.findViewById(R.id.poster)
-        val title: TextView = v.findViewById(R.id.title)
-        val subtitle: TextView = v.findViewById(R.id.subtitle)
-    }
-
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val v = LayoutInflater.from(parent.context).inflate(R.layout.item_anime, parent, false)
-        v.focusZoom()
-        return VH(v)
-    }
-
-    override fun getItemCount() = items.size
-
-    override fun onBindViewHolder(h: VH, position: Int) {
-        val it = items[position]
-        h.title.text = it.title
-        h.subtitle.visibility = if (it.info.isNullOrBlank()) View.GONE else View.VISIBLE
-        h.subtitle.text = it.info ?: ""
-        ImageLoader.load(h.poster, it.poster)
-        h.itemView.setOnClickListener { _ -> onClick(it) }
-        h.itemView.setOnLongClickListener { _ -> onLongClick?.invoke(it); onLongClick != null }
-        if (position >= items.size - 6) onNearEnd?.invoke()
-    }
-}
-
-class TextAdapter(
-    private val onClick: (Int) -> Unit,
-    private val onFocus: ((Int) -> Unit)? = null
-) : RecyclerView.Adapter<TextAdapter.VH>() {
+class TextAdapter(private val onClick: (Int) -> Unit) : RecyclerView.Adapter<TextAdapter.VH>() {
 
     val items = ArrayList<String>()
     val colors = ArrayList<Int?>()
-    var selected = -1
 
     fun set(list: List<String>, colorList: List<Int?> = emptyList()) {
         items.clear(); items.addAll(list)
@@ -77,23 +28,66 @@ class TextAdapter(
         val text: TextView = v as TextView
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val v = LayoutInflater.from(parent.context).inflate(R.layout.item_text, parent, false)
-        v.focusZoom(1.03f)
-        return VH(v)
-    }
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_text, parent, false))
 
     override fun getItemCount() = items.size
 
     override fun onBindViewHolder(h: VH, position: Int) {
         h.text.text = items[position]
-        val c = colors.getOrNull(position)
-        h.text.setTextColor(c ?: h.text.context.getColor(R.color.text))
-        h.text.setTypeface(null, if (position == selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        h.itemView.setOnClickListener { onClick(h.bindingAdapterPosition) }
-        h.itemView.setOnFocusChangeListener { v, has ->
-            v.animate().scaleX(if (has) 1.03f else 1f).scaleY(if (has) 1.03f else 1f).setDuration(120).start()
-            if (has) onFocus?.invoke(h.bindingAdapterPosition)
-        }
+        h.text.setTextColor(h.text.focusable(colors.getOrNull(position) ?: h.text.context.getColor(R.color.text)))
+        h.itemView.setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let(onClick) }
     }
+}
+
+/** Big numbered tiles. */
+class EpisodeAdapter(private val onClick: (Int) -> Unit) : RecyclerView.Adapter<EpisodeAdapter.VH>() {
+    private var items: List<Episode> = emptyList()
+
+    fun set(list: List<Episode>) { items = list; notifyDataSetChanged() }
+
+    class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val number: TextView = v.findViewById(R.id.number)
+        val mark: TextView = v.findViewById(R.id.mark)
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_episode, parent, false))
+
+    override fun getItemCount() = items.size
+
+    override fun onBindViewHolder(h: VH, position: Int) {
+        val e = items[position]
+        val n = shortName(e.name)
+        h.number.text = n
+        h.number.textSize = if (n.length <= 4) 46f else 21f
+        val c = h.itemView.context
+        val watched = Store.isWatched(e.iframe)
+        val started = Store.isStarted(e.iframe)
+        h.mark.text = when {
+            watched -> "✓ готово"
+            started -> "▶ ${clock(Store.pos(e.iframe))}"
+            else -> ""
+        }
+        h.mark.visibility = if (watched || started) View.VISIBLE else View.GONE
+        val color = c.getColor(if (watched) R.color.watched else if (started) R.color.accent else R.color.text)
+        h.number.setTextColor(h.number.focusable(color))
+        h.mark.setTextColor(h.mark.focusable(color))
+        h.itemView.setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let(onClick) }
+    }
+
+    companion object {
+        /** "Серія 7" / "7 серія" -> "7", anything else stays as it is */
+        fun shortName(name: String): String =
+            Regex("^(?:серія|серия|епізод)?\\s*№?\\s*(\\d+(?:[.-]\\d+)?)\\s*(?:серія|серия|епізод)?$", RegexOption.IGNORE_CASE)
+                .find(name.trim())?.groupValues?.get(1) ?: name.trim()
+    }
+}
+
+fun clock(ms: Long): String {
+    val t = ms / 1000
+    val h = t / 3600
+    val m = (t % 3600) / 60
+    val s = t % 60
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%d:%02d", m, s)
 }

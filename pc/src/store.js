@@ -1,0 +1,373 @@
+// Everything the program remembers, plus syncing with the home server. No Electron here, so it can be tested alone.
+'use strict';
+const fs = require('fs');
+const dgram = require('dgram');
+const os = require('os');
+
+/** Same number as String.hashCode() on the projector: both sides must name an episode alike. */
+function hash(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+  return String(h);
+}
+
+class Store {
+  constructor(file, fetchImpl = fetch) {
+    this.file = file;
+    this.fetch = fetchImpl;
+    this.onChange = () => {};
+    this.error = '';
+    this.serverOld = false;
+    this.data = {
+      progress: {}, history: {}, source: {}, list: {}, opening: {}, settings: {},
+      sync: { url: '', id: '', rev: 0, last: 0, pending: {} },
+      // account of anitube.in.ua: what is still to be told to the site, and which lists were already brought from it
+      site: { name: '', last: 0, brought: [], pending: {} }
+    };
+    try {
+      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const k of Object.keys(this.data)) if (d[k]) this.data[k] = { ...this.data[k], ...d[k] };
+    } catch (e) {
+      if (e.code !== 'ENOENT') try { fs.renameSync(file, file + '.bad'); } catch (_) {}
+    }
+    this.busy = null;
+  }
+
+  saveNow() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.data));
+    fs.renameSync(this.file + '.tmp', this.file);
+  }
+  save() {
+    if (!this.timer) this.timer = setTimeout(() => { try { this.saveNow(); } catch (e) { console.error(e); } }, 800);
+  }
+
+  mark(k, v, t) {
+    if (this.data.sync.url) this.data.sync.pending[k] = { t, v };
+    this.save();
+  }
+
+  // ---- changes made on this PC
+  /** manual = marked by hand, not watched: does not count in the statistics */
+  setProgress(iframe, pos, dur, now = Date.now(), manual = false) {
+    if (!(dur > 0)) return;
+    const v = { pos: Math.round(pos), dur: Math.round(dur), ...(manual ? { m: 1 } : {}) };
+    this.data.progress[hash(iframe)] = { ...v, t: now };
+    this.mark('p:' + hash(iframe), v, now);
+  }
+  addHistory(a, episode, iframe, now = Date.now()) {
+    const v = { id: a.id, title: a.title, url: a.url, poster: a.poster || '', episode, p: hash(iframe) };
+    this.data.history[a.url] = { ...v, t: now };
+    this.mark('h:' + a.url, v, now);
+  }
+  removeHistory(url, now = Date.now()) {
+    delete this.data.history[url];
+    this.mark('h:' + url, { url, gone: true }, now);
+  }
+  setSource(id, src, now = Date.now()) {
+    if (this.data.source[id]?.src === src) return;
+    this.data.source[id] = { src, t: now };
+    this.mark('s:' + id, { src }, now);
+  }
+  setList(a, status, now = Date.now()) {
+    if (!a.id || (this.data.list[a.id]?.status || 0) === status) return;
+    const v = { id: a.id, title: a.title, url: a.url, poster: a.poster || '', status, added: now };
+    if (status) this.data.list[a.id] = v; else delete this.data.list[a.id];
+    this.mark('l:' + a.id, v, now);
+    this.toSite(v);
+  }
+  /** when the opening of an anime begins and ends, in seconds; null = forget */
+  setOpening(id, o, now = Date.now()) {
+    if (!id) return;
+    if (o) this.data.opening[id] = { a: o.a, b: o.b, auto: o.auto !== false, t: now }; else delete this.data.opening[id];
+    this.mark('o:' + id, o ? { a: o.a, b: o.b, auto: o.auto !== false } : { gone: true }, now);
+  }
+  setSetting(k, v) { this.data.settings[k] = v; this.save(); }
+
+  /** for the window: what it needs to draw */
+  view() {
+    const { progress, source, list, opening, settings, sync, site } = this.data;
+    const history = Object.values(this.data.history).sort((a, b) => b.t - a.t).slice(0, 60);
+    return {
+      progress, source, list, opening, settings, history,
+      sync: { url: sync.url, last: sync.last, error: this.error || '', old: this.serverOld, waiting: Object.keys(sync.pending).length },
+      site: { name: site.name, last: site.last, waiting: Object.keys(site.pending).length }
+    };
+  }
+
+  exportSnapshot() {
+    const { progress, history, source, list, opening, settings } = this.data;
+    return { app: 'anitube-pc', version: 1, exportedAt: Date.now(), progress, history, source, list, opening, settings };
+  }
+
+  /**
+   * Merges an exported snapshot without overwriting newer local records.
+   * What is missing here may have been removed after the copy was made. The other devices remember that removal,
+   * so a restored record is a new change made now, otherwise it would come back only on this PC.
+   */
+  importSnapshot(raw, okUrl = (u) => /^https:\/\/anitube\.in\.ua\//.test(u), now = Date.now()) {
+    if (!raw || typeof raw !== 'object') throw new Error('Некоректний файл резервної копії');
+    const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+    if (!isObj(raw.progress) && !isObj(raw.history) && !isObj(raw.list) && !isObj(raw.source) && !isObj(raw.settings)) {
+      throw new Error('У файлі немає даних AniTube');
+    }
+    const counts = { progress: 0, history: 0, list: 0, source: 0 };
+    if (isObj(raw.progress)) {
+      for (const [k, v] of Object.entries(raw.progress)) {
+        if (!/^-?\d+$/.test(k) || !isObj(v) || !(Number(v.dur) > 0)) continue;
+        const t = Number(v.t) || 1;
+        if (!this.data.progress[k] || t > (this.data.progress[k].t || 0)) {
+          const item = { pos: Math.round(Number(v.pos) || 0), dur: Math.round(Number(v.dur)), ...(v.m ? { m: 1 } : {}) };
+          this.data.progress[k] = { ...item, t };
+          this.mark('p:' + k, item, t);
+          counts.progress++;
+        }
+      }
+    }
+    if (isObj(raw.history)) {
+      for (const [u, v] of Object.entries(raw.history)) {
+        if (!isObj(v) || !v.title || v.url !== u || !okUrl(u)) continue;
+        const lost = !this.data.history[u];
+        const t = Number(v.t) || 1;
+        if (!this.data.history[u] || t > (this.data.history[u].t || 0)) {
+          const { t: _t, ...rest } = v;
+          this.data.history[u] = { ...rest, t };
+          this.mark('h:' + u, rest, lost ? now : t);
+          counts.history++;
+        }
+      }
+    }
+    if (isObj(raw.source)) {
+      for (const [id, v] of Object.entries(raw.source)) {
+        if (!/^\d+$/.test(id) || !isObj(v) || typeof v.src !== 'string') continue;
+        const t = Number(v.t) || 1;
+        if (!this.data.source[id] || t > (this.data.source[id].t || 0)) {
+          this.data.source[id] = { src: v.src, t };
+          this.mark('s:' + id, { src: v.src }, t);
+          counts.source++;
+        }
+      }
+    }
+    if (isObj(raw.list)) {
+      for (const [id, v] of Object.entries(raw.list)) {
+        if (!isObj(v) || Number(id) !== v.id || !v.title || ![2, 3, 4].includes(v.status) || !okUrl(String(v.url))) continue;
+        const added = Number(v.added) || 0; // 0 = brought from the site, which does not tell the date
+        const here = this.data.list[id];
+        if (!here || added > (here.added || 0)) {
+          const item = { id: v.id, title: String(v.title), url: v.url, poster: String(v.poster || ''), status: v.status, added };
+          this.data.list[id] = item;
+          this.mark('l:' + id, item, here ? added : now);
+          this.toSite(item);
+          counts.list++;
+        }
+      }
+    }
+    if (isObj(raw.opening)) {
+      for (const [id, v] of Object.entries(raw.opening)) {
+        if (/^\d+$/.test(id) && isObj(v) && v.b > v.a && v.a >= 0 && !this.data.opening[id]) this.setOpening(Number(id), v, now);
+      }
+    }
+    if (isObj(raw.settings)) {
+      for (const k of ['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate']) {
+        if (raw.settings[k] !== undefined && this.data.settings[k] === undefined) this.data.settings[k] = raw.settings[k];
+      }
+    }
+    this.saveNow();
+    this.onChange();
+    return counts;
+  }
+
+  // ---- sync
+  everything() {
+    const d = this.data;
+    const out = {};
+    for (const [h, p] of Object.entries(d.progress)) out['p:' + h] = { t: p.t || 1, v: { pos: p.pos, dur: p.dur, ...(p.m ? { m: 1 } : {}) } };
+    for (const [u, { t, ...v }] of Object.entries(d.history)) out['h:' + u] = { t, v };
+    for (const [i, s] of Object.entries(d.source)) out['s:' + i] = { t: s.t || 1, v: { src: s.src } };
+    for (const [i, v] of Object.entries(d.list)) out['l:' + i] = { t: v.added || 1, v };
+    for (const [i, { t, ...v }] of Object.entries(d.opening)) out['o:' + i] = { t: t || 1, v };
+    return out;
+  }
+
+  connect(url) {
+    this.data.sync = { url: normalize(url), id: '', rev: 0, last: 0, pending: {} };
+    this.error = '';
+    if (this.data.sync.url) this.data.sync.pending = this.everything();
+    this.save();
+  }
+
+  apply({ k, t, v }) {
+    const d = this.data;
+    const id = k.slice(2);
+    if (k[0] === 'p') d.progress[id] = { pos: v.pos, dur: v.dur, t, ...(v.m ? { m: 1 } : {}) };
+    else if (k[0] === 'h') { if (v.gone) delete d.history[id]; else d.history[id] = { ...v, t }; }
+    else if (k[0] === 's') d.source[id] = { src: v.src, t };
+    else if (k[0] === 'o') { if (v.gone) delete d.opening[id]; else d.opening[id] = { a: v.a, b: v.b, auto: v.auto !== false, t }; }
+    else if (k[0] === 'l') {
+      const was = d.list[id]?.status || 0;
+      if (v.status) d.list[id] = v; else delete d.list[id];
+      // the projector is a guest here: this PC passes its changes on to the site
+      if (was !== (v.status || 0)) this.toSite({ ...v, id: Number(id) });
+    }
+  }
+
+  sync() {
+    if (!this.data.sync.url) return Promise.resolve(false);
+    if (!this.busy) this.busy = this.syncOnce().finally(() => { this.busy = null; });
+    return this.busy;
+  }
+
+  async syncOnce() {
+    const s = this.data.sync;
+    const sent = Object.entries(s.pending);
+    const prevError = this.error || '';
+    try {
+      const r = await this.fetch(s.url + '/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Anitube-Sync': '1' },
+        body: JSON.stringify({ id: s.id, since: s.rev, now: Date.now(), items: sent.map(([k, p]) => ({ k, t: p.t, v: p.v })) }),
+        signal: AbortSignal.timeout(6000)
+      });
+      if (!r.ok) throw new Error('сервер відповів помилкою ' + r.status);
+      const body = await r.json();
+      if (!body.id || !Array.isArray(body.items)) throw new Error('це не сервер синхронізації');
+      if (this.data.sync !== s) return false; // switched to another server meanwhile
+      this.serverOld = !(body.v >= 2);
+      // an old server throws the openings away: keep them until it is updated
+      for (const [k, p] of sent) if (s.pending[k] === p && !(this.serverOld && k[0] === 'o')) delete s.pending[k];
+      let changed = false;
+      for (const it of body.items) if (!s.pending[it.k]) { this.apply(it); changed = true; }
+      // the server was set up anew: give it all we have
+      const lost = s.id && s.id !== body.id;
+      if (lost) s.pending = { ...this.everything(), ...s.pending };
+      s.id = body.id;
+      s.rev = body.rev;
+      s.last = Date.now();
+      this.error = '';
+      this.save();
+      if (changed || prevError !== '' || sent.length > 0) this.onChange();
+      return lost ? this.syncOnce() : true;
+    } catch (e) {
+      this.error = /fetch|abort|timeout|ECONN|network/i.test(String(e.message)) ? 'Сервер не відповідає' : e.message;
+      if (this.error !== prevError) this.onChange();
+      return false;
+    }
+  }
+}
+
+Object.assign(Store.prototype, {
+  // ---- account of the site
+  toSite(v) {
+    if (!this.data.site.name) return;
+    this.data.site.pending[v.id] = { status: v.status || 0, url: v.url || '' };
+    this.save();
+  },
+  siteLogin(name) {
+    const pending = {};
+    for (const v of Object.values(this.data.list)) pending[v.id] = { status: v.status, url: v.url, offline: true };
+    this.data.site = { name, last: 0, brought: [], pending };
+    this.save();
+  },
+  siteLogout() {
+    this.data.site = { name: '', last: 0, brought: [], pending: {} };
+    this.save();
+  },
+  /**
+   * Joins the lists with the ones read from the site, returns what the site has to be told.
+   * Never removes anything here: a half-loaded page must not wipe the lists.
+   */
+  siteMerge(remote, now = Date.now()) {
+    const { list, site } = this.data;
+    const byId = new Map(remote.filter((r) => r.id && [2, 3, 4].includes(r.status)).map((r) => [r.id, r]));
+    let changed = 0;
+    const put = (r, added) => {
+      const v = { id: r.id, title: r.title, url: r.url, poster: r.poster || list[r.id]?.poster || '', status: r.status, added };
+      list[r.id] = v;
+      this.mark('l:' + r.id, v, now);
+      changed++;
+    };
+    for (const [id, p] of Object.entries(site.pending)) {
+      const r = byId.get(Number(id));
+      if ((r?.status || 0) === p.status) delete site.pending[id];
+      else if (p.offline && r && r.status > p.status) { delete site.pending[id]; put(r, list[id]?.added || 0); }
+    }
+    for (const r of byId.values()) {
+      if (site.pending[r.id]) continue;
+      const here = list[r.id];
+      if (!here) put(r, site.brought.includes(r.status) ? now : 0);
+      else if (here.status !== r.status) put(r, now);
+    }
+    site.brought = [2, 3, 4];
+    site.last = now;
+    this.save();
+    if (changed) this.onChange();
+    return this.sitePending();
+  },
+  sitePending() { return Object.entries(this.data.site.pending).map(([id, p]) => ({ id: Number(id), status: p.status, url: p.url })); },
+  siteSent(id, status) {
+    if (this.data.site.pending[id]?.status === status) { delete this.data.site.pending[id]; this.save(); }
+  },
+
+  // ---- the projector
+  async cast(cmd) {
+    const url = this.data.sync.url;
+    if (!url) return { error: 'Спершу підключи сервер у налаштуваннях' };
+    await this.sync(); // the place in the episode goes first
+    if (this.serverOld) return { error: 'Онови сервер синхронізації, цей ще не вміє відкривати серії на проекторі' };
+    try {
+      const r = await this.fetch(url + '/cast', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Anitube-Sync': '1' }, body: JSON.stringify(cmd), signal: AbortSignal.timeout(9000)
+      });
+      if (!r.ok) throw new Error();
+      return { ok: !!(await r.json()).delivered };
+    } catch (_) { return { error: 'Сервер не відповідає' }; }
+  }
+});
+
+function normalize(url) {
+  let u = String(url || '').trim().replace(/\/+$/, '');
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = 'http://' + u;
+  try {
+    const parsed = new URL(u);
+    if (!parsed.port && parsed.protocol === 'http:' && (parsed.pathname === '/' || parsed.pathname === '')) {
+      parsed.port = '8377';
+    }
+    return parsed.href.replace(/\/+$/, '');
+  } catch (_) {
+    return u;
+  }
+}
+
+/** Asks the home network where the sync server is. */
+function discover(port = 8377, wait = 2500) {
+  return new Promise((resolve) => {
+    const sock = dgram.createSocket('udp4');
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; try { sock.close(); } catch (_) {} resolve(v); } };
+    sock.on('error', () => finish(''));
+    sock.on('message', (m, from) => {
+      const r = /^anitube-sync (\d+)$/.exec(m.toString());
+      if (r) finish(`http://${from.address}:${r[1]}`);
+    });
+    sock.bind(() => {
+      try { sock.setBroadcast(true); } catch (_) { return finish(''); }
+      const to = new Set(['255.255.255.255']);
+      for (const list of Object.values(os.networkInterfaces())) {
+        if (!list) continue;
+        for (const i of list) {
+          if (i.family !== 'IPv4' || i.internal || !i.netmask) continue;
+          const ip = i.address.split('.').map(Number), mask = i.netmask.split('.').map(Number);
+          to.add(ip.map((b, n) => (b | (~mask[n] & 255))).join('.'));
+        }
+      }
+      for (const a of to) {
+        try { sock.send('anitube-sync?', port, a, () => {}); } catch (_) {}
+      }
+    });
+    setTimeout(() => finish(''), wait);
+  });
+}
+
+module.exports = { Store, hash, discover, normalize };

@@ -156,14 +156,26 @@ class HomeActivity : TvActivity() {
 
     override fun onResume() {
         super.onResume()
+        showHistory()
+        Sync.onChange = { showHistory() }
+        Sync.run()
+        appAdapter.set(buildApps())
+        net.text = networkText()
+        if (currentFocus == null) tiles.post { tiles.getChildAt(0)?.requestFocus() }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Sync.onChange = null
+    }
+
+    private fun showHistory() {
         val h = Store.history()
+        if (h == historyAdapter.items && h.isNotEmpty()) return
         historyAdapter.set(h)
         val vis = if (h.isEmpty()) View.GONE else View.VISIBLE
         history.visibility = vis
         historyTitle.visibility = vis
-        appAdapter.set(buildApps())
-        net.text = networkText()
-        if (currentFocus == null) tiles.post { tiles.getChildAt(0)?.requestFocus() }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -206,7 +218,7 @@ class HomeActivity : TvActivity() {
             startActivity(Intent(this, MainActivity::class.java).putExtra("season", "").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
         launchIntent(YOUTUBE)?.let { i -> out.add(Tile("YouTube", "▶️") { start(i) }) }
-        out.add(Tile("Флешка / файли", "💾") { startActivity(Intent(this, FilesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+        out.add(Tile("Флешка", "💾") { startActivity(Intent(this, FilesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
         launchIntent(MIRACAST)?.let { i -> out.add(Tile("Трансляція", "📡") { start(i) }) }
         launchIntent(SOURCE)?.let { i -> out.add(Tile("HDMI / джерело", "🔌") { start(i) }) }
         launchIntent(PROJECTOR_SETTINGS)?.let { i -> out.add(Tile("Фокус, трапеція", "🔧") { start(i) }) }

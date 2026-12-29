@@ -3,97 +3,151 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:paddingLeft="32dp"
-    android:paddingRight="32dp"
-    android:paddingTop="20dp">
+    android:paddingLeft="30dp"
+    android:paddingRight="30dp"
+    android:paddingTop="18dp">
 
-    <LinearLayout
+    <ua.zevs.anitubetv.TabsRow
+        android:id="@+id/tabs"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginRight="28dp"
-            android:text="AniTube TV"
-            android:textColor="@color/accent"
-            android:textSize="26sp"
-            android:textStyle="bold" />
+            android:id="@+id/tabContinue"
+            style="@style/Tab"
+            android:text="Продовжити" />
 
         <TextView
-            android:id="@+id/btnSearch"
-            style="@style/Btn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="🔍  Пошук" />
+            android:id="@+id/tabNew"
+            style="@style/Tab"
+            android:text="Новинки" />
 
         <TextView
-            android:id="@+id/btnNew"
-            style="@style/Btn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Нові релізи" />
+            android:id="@+id/tabSeasons"
+            style="@style/Tab"
+            android:text="Сезони" />
 
         <TextView
-            android:id="@+id/btnSeasons"
-            style="@style/Btn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="🍂  Сезони" />
+            android:id="@+id/tabWatch"
+            style="@style/Tab"
+            android:text="Переглядаю" />
 
         <TextView
-            android:id="@+id/btnSettings"
-            style="@style/Btn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="⚙  Налаштування" />
+            android:id="@+id/tabWill"
+            style="@style/Tab"
+            android:text="Заплановано" />
 
-        <ProgressBar
-            android:id="@+id/progress"
-            style="@android:style/Widget.Material.ProgressBar.Small"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_marginLeft="12dp"
-            android:visibility="gone" />
+        <TextView
+            android:id="@+id/tabSeen"
+            style="@style/Tab"
+            android:text="Подивився" />
+
+        <TextView
+            android:id="@+id/tabSearch"
+            style="@style/Tab"
+            android:text="Пошук" />
+
+        <TextView
+            android:id="@+id/tabSettings"
+            style="@style/Tab"
+            android:text="Меню" />
+
+    </ua.zevs.anitubetv.TabsRow>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginTop="16dp"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/filter"
+                style="@style/Row"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="12dp"
+                android:drawableLeft="@drawable/ic_filter"
+                android:drawablePadding="12dp"
+                android:drawableTint="@color/row_text"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
+                android:singleLine="true"
+                android:textColor="@color/row_text"
+                android:textSize="21sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/message"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/tab_bg"
+                android:padding="14dp"
+                android:textColor="@color/row_text"
+                android:textSize="23sp"
+                android:visibility="gone" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/list"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingBottom="18dp" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="282dp"
+            android:layout_height="match_parent"
+            android:layout_marginLeft="32dp">
+
+            <ProgressBar
+                android:id="@+id/progress"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:layout_gravity="center"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/preview"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/previewPoster"
+                    android:layout_width="match_parent"
+                    android:layout_height="290dp"
+                    android:scaleType="centerCrop" />
+
+                <TextView
+                    android:id="@+id/previewMeta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:singleLine="true"
+                    android:textColor="@color/accent"
+                    android:textSize="21sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/previewTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="3"
+                    android:textColor="@color/text"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/historyTitle"
-        style="@style/Section"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Продовжити перегляд"
-        android:visibility="gone" />
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/historyList"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:clipToPadding="false"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/listTitle"
-        style="@style/Section"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Нові релізи" />
-
-    <TextView
-        android:id="@+id/message"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:textColor="@color/text_dim"
-        android:textSize="18sp"
-        android:visibility="gone" />
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/grid"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:paddingBottom="24dp" />
 </LinearLayout>

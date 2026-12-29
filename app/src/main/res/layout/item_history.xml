@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    style="@style/Card"
-    android:layout_width="260dp"
-    android:layout_height="110dp"
+    style="@style/Row"
+    android:layout_width="340dp"
+    android:layout_height="124dp"
     android:layout_margin="6dp"
     android:orientation="horizontal"
     android:padding="6dp">
 
     <ImageView
         android:id="@+id/poster"
-        android:layout_width="70dp"
+        android:layout_width="82dp"
         android:layout_height="match_parent"
         android:background="#22FFFFFF"
         android:scaleType="centerCrop" />
@@ -28,8 +28,9 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="2"
-            android:textColor="@color/text"
-            android:textSize="15sp"
+            android:duplicateParentState="true"
+            android:textColor="@color/row_text"
+            android:textSize="22sp"
             android:textStyle="bold" />
 
         <TextView
@@ -39,7 +40,8 @@
             android:layout_marginTop="4dp"
             android:ellipsize="end"
             android:singleLine="true"
-            android:textColor="@color/accent"
-            android:textSize="13sp" />
+            android:duplicateParentState="true"
+            android:textColor="@color/row_dim"
+            android:textSize="21sp" />
     </LinearLayout>
 </LinearLayout>

@@ -1,0 +1,46 @@
+{
+  "name": "anitube-pc",
+  "productName": "AniTube",
+  "version": "1.2.0",
+  "description": "AniTube для ПК із синхронізацією з проектором",
+  "author": "zevsua",
+  "license": "GPL-3.0",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/store.test.js",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "ua.zevs.anitubepc",
+    "files": [
+      "src/**/*"
+    ],
+    "electronLanguages": [
+      "uk",
+      "en-US"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "artifactName": "AniTube-PC-${version}.exe",
+      "oneClick": true,
+      "createDesktopShortcut": "always",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://github.com/zevsua/zevsua-anitube-tv/releases/download/pc-latest/"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  }
+}
