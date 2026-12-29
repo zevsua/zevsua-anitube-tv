@@ -17,6 +17,7 @@ const clock = (sec) => {
   const t = Math.max(0, Math.floor(sec)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
+const APP_VERSION = '1.1.1';
 const WILL = 2, WATCH = 3, SEEN = 4; // numbers of anitube.in.ua
 const LIST = { [WATCH]: 'Переглядаю', [WILL]: 'Заплановано', [SEEN]: 'Подивився' };
 const STATUSES = [WATCH, WILL, SEEN];
@@ -81,7 +82,8 @@ function drawNav() {
     el('button', { onclick: settings }, 'Налаштування'));
   const b = $('#syncState');
   b.className = 'sync' + (!S.sync.url ? '' : S.sync.error ? ' bad' : ' on');
-  b.querySelector('span').textContent = !S.sync.url ? 'Синхронізацію вимкнено' : S.sync.error || 'Синхронізовано';
+  const wait = S.sync.waiting > 0 ? ` (${S.sync.waiting})` : '';
+  b.querySelector('span').textContent = !S.sync.url ? 'Синхронізацію вимкнено' : (S.sync.error || 'Синхронізовано') + wait;
 }
 
 // ---------------------------------------------------------------- cards
@@ -111,13 +113,23 @@ function cardMenu(e, a, opt) {
   if (opt.history) items.push(['Прибрати з «Продовжити»', async () => { await api.unhistory(a.url); await reload(); draw(); }]);
   openMenu(e.clientX, e.clientY, items);
 }
-function openMenu(x, y, items) {
+function openMenu(x, y, items, anchor = null) {
   const m = $('#menu');
   m.replaceChildren(...items.map(([t, f]) => el('button', { role: 'menuitem', onclick: () => { closeMenu(); f(); } }, t)));
   m.hidden = false;
-  m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + 'px';
-  m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + 'px';
-  m.firstChild.focus();
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  let left = x, top = y;
+  if (anchor) {
+    // Open upward if the anchor sits in the lower half of the window
+    if (anchor.bottom + 6 + mh <= innerHeight - 8) top = anchor.bottom + 6;
+    else top = anchor.top - mh - 6;
+    left = anchor.left;
+  } else if (top + mh > innerHeight - 8) {
+    top = innerHeight - mh - 8;
+  }
+  m.style.left = Math.max(8, Math.min(left, innerWidth - mw - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(top, innerHeight - mh - 8)) + 'px';
+  m.firstChild?.focus();
 }
 function closeMenu() { $('#menu').hidden = true; }
 
@@ -146,14 +158,51 @@ async function fillGrid(load, empty) {
   }
 }
 
+const CACHE_TTL = 10 * 60000;
+const CACHE_MAX = 150;
 const cache = new Map(); // so that "back" is instant
 const cached = async (k, f) => {
+  const now = Date.now();
   const c = cache.get(k);
-  if (c && Date.now() - c.t < 10 * 60000) return c.v;
+  if (c && now - c.t < CACHE_TTL) { cache.delete(k); cache.set(k, c); return c.v; }
   const v = await f();
-  cache.set(k, { v, t: Date.now() });
+  for (const [ck, cv] of cache) if (now - cv.t >= CACHE_TTL) cache.delete(ck);
+  while (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+  cache.set(k, { v, t: now });
   return v;
 };
+
+function infiniteGrid(h, fetcher, emptyText, maxPages = 50) {
+  h.items ||= [];
+  h.page ||= 0;
+  const grid = el('div', { class: 'grid' }, h.items.map((a) => card(a, { sub: a.episodes })));
+  const more = el('div', { class: 'more' });
+  view.append(grid, more);
+  let busy = false;
+  const mine = ticket;
+  const load = async () => {
+    if (busy || h.end || mine !== ticket) return;
+    busy = true;
+    more.replaceChildren('Завантажую…');
+    try {
+      const known = new Set(h.items.map((a) => a.url));
+      const fresh = (await fetcher(h.page + 1)).filter((a) => !known.has(a.url));
+      if (mine !== ticket) return;
+      h.page++;
+      h.end = !fresh.length || h.page >= maxPages;
+      h.items.push(...fresh);
+      grid.append(...fresh.map((a) => card(a, { sub: a.episodes })));
+      more.replaceChildren(h.items.length ? '' : emptyText);
+    } catch (e) {
+      if (mine === ticket) more.replaceChildren(note(fail(e) + '.', () => { load(); }));
+      return;
+    } finally { busy = false; }
+    near();
+  };
+  const near = () => { if (view.scrollTop + view.clientHeight > view.scrollHeight - 900) load(); };
+  view.onscroll = near;
+  if (h.items.length) requestAnimationFrame(near); else load();
+}
 
 const PAGES = {
   continue() {
@@ -168,35 +217,7 @@ const PAGES = {
 
   new(h) {
     view.append(heading('Новинки'));
-    h.items ||= [];
-    h.page ||= 0;
-    const grid = el('div', { class: 'grid' }, h.items.map((a) => card(a, { sub: a.episodes })));
-    const more = el('div', { class: 'more' });
-    view.append(grid, more);
-    let busy = false;
-    const mine = ticket;
-    const load = async () => {
-      if (busy || h.end || mine !== ticket) return;
-      busy = true;
-      more.replaceChildren('Завантажую…');
-      try {
-        const known = new Set(h.items.map((a) => a.url));
-        const fresh = (await Site.latest(h.page + 1)).filter((a) => !known.has(a.url));
-        if (mine !== ticket) return;
-        h.page++;
-        h.end = !fresh.length;
-        h.items.push(...fresh);
-        grid.append(...fresh.map((a) => card(a, { sub: a.episodes })));
-        more.replaceChildren(h.items.length ? '' : 'Сайт не повернув жодного аніме.');
-      } catch (e) {
-        if (mine === ticket) more.replaceChildren(note(fail(e) + '.', () => { load(); }));
-        return;
-      } finally { busy = false; }
-      near();
-    };
-    const near = () => { if (view.scrollTop + view.clientHeight > view.scrollHeight - 900) load(); };
-    view.onscroll = near;
-    if (h.items.length) near(); else load();
+    infiniteGrid(h, (n) => Site.latest(n), 'Сайт не повернув жодного аніме.');
   },
 
   season(h) {
@@ -216,7 +237,7 @@ const PAGES = {
   search(h) {
     view.append(heading(`Пошук: ${h.q}`));
     $('#search').value = h.q;
-    fillGrid(() => cached('?' + h.q, () => Site.search(h.q)), 'Нічого не знайдено. Спробуй іншу назву, українською або англійською.');
+    infiniteGrid(h, (n) => cached(`?${h.q}#${n}`, () => Site.search(h.q, n)), 'Нічого не знайдено. Спробуй іншу назву, українською або англійською.', 10);
   },
 
   anime: animePage
@@ -323,6 +344,34 @@ function sourceChips(sources, cur, pick) {
     mine.length > 1 ? el('div', { class: 'chips' }, mine.map((i) => el('button', { 'aria-pressed': i === cur, onclick: () => { if (i !== cur) pick(i); } }, 'Плеєр ' + (sources[i].player || i + 1)))) : null);
 }
 
+// ---------------------------------------------------------------- Media Session
+
+function updateMediaSession(item, ep) {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: item.title,
+      artist: ep.name,
+      artwork: item.poster ? [{ src: item.poster, sizes: '300x450' }] : []
+    });
+    navigator.mediaSession.setActionHandler('play', () => command('play'));
+    navigator.mediaSession.setActionHandler('pause', () => command('pause'));
+    navigator.mediaSession.setActionHandler('seekbackward', () => jump(-setting('step', 10)));
+    navigator.mediaSession.setActionHandler('seekforward', () => jump(setting('step', 10)));
+    navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
+    navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
+  } catch (_) {}
+}
+function clearMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = null;
+    for (const a of ['play', 'pause', 'seekbackward', 'seekforward', 'previoustrack', 'nexttrack']) {
+      navigator.mediaSession.setActionHandler(a, null);
+    }
+  } catch (_) {}
+}
+
 // ---------------------------------------------------------------- player
 
 let P = null; // what is playing
@@ -333,14 +382,15 @@ const command = (name, value) => (P?.own ? P.own.command(name, value) : api.comm
 async function openPlayer(item, d, source, index) {
   P = { item, d, source, index, t: 0 };
   $('#player').hidden = false;
-  const btn = (t, title, f, extra = {}) => el('button', { title, onclick: (e) => { f(); e.currentTarget.blur(); }, ...extra }, t);
+  const btn = (t, title, f, extra = {}) => el('button', { title, onclick: (e) => { f(e); e.currentTarget.blur(); }, ...extra }, t);
   $('#player').replaceChildren(
     el('div', { class: 'edge', onmouseenter: () => peek() }),
     el('div', { class: 'pbarTop' },
       btn('← Назад', 'Назад (Esc)', closePlayer),
       el('div', { class: 't' }, el('b', {}, item.title), el('span', { id: 'pName' }), el('span', { id: 'pInfo' })),
       btn('◀', 'Попередня серія (P)', () => step(-1), { 'aria-label': 'Попередня серія' }), btn('▶', 'Наступна серія (N)', () => step(1), { 'aria-label': 'Наступна серія' }),
-      btn('Опенінг', 'Пропустити опенінг (S)', skip), el('button', { id: 'pRate', title: 'Швидкість ( < і > )', onclick: (e) => rateMenu(e) }, '1×'),
+      btn('Опенінг', 'Пропустити опенінг (S)', skip),
+      el('button', { id: 'pRate', title: 'Швидкість ( < і > )', onclick: (e) => rateMenu(e) }, String(setting('rate', 1)).replace('.', ',') + '×'),
       btn('Мініплеєр', 'Відео в маленькому вікні поверх інших', () => command('pip')),
       btn('Серії', 'Показати або сховати список', () => { const r = $('.rail'); r.hidden = !r.hidden; api.setting('rail', !r.hidden); S.settings.rail = !r.hidden; }),
       btn('На весь екран', 'F', () => api.fullscreen())),
@@ -353,6 +403,7 @@ const cur = () => P.d.sources[P.source].episodes[P.index];
 /** at: seconds to continue from; by default the saved place */
 async function play(source, index, at) {
   await saveNow();
+  if (!P) return;
   P.source = source;
   P.index = index;
   P.last = null;
@@ -370,14 +421,17 @@ async function play(source, index, at) {
   P.own?.destroy();
   P.own = null;
   $('.stage').replaceChildren(el('div', { class: 'spin' }));
+  updateMediaSession(P.item, e);
   const now = P, token = P.token;
   const stream = setting('own', true) && !P.failed?.has(e.iframe) ? await api.stream(e.iframe) : null;
   if (P !== now || P.token !== token) return; // another episode was chosen meanwhile
   if (stream) {
     P.own = ownPlayer($('.stage'), stream, {
       at: P.at, volume: setting('volume', 1), quality: setting('quality', 'max'), subs: setting('subs', true),
+      rate: setting('rate', 1), step: setting('step', 10),
       onChange: (k, v) => { S.settings[k] = v; api.setting(k, v); },
       onMove: () => { P.settle = 0; },
+      onRate: (ev) => rateMenu(ev),
       onFail: () => {
         // for example, the video was moved: the player of the site knows better
         if (P !== now || P.token !== token) return;
@@ -403,9 +457,12 @@ async function play(source, index, at) {
 }
 
 function drawRail() {
+  if (!P) return;
+  const rail = $('.rail');
+  if (!rail) return;
   const src = P.d.sources[P.source];
   const label = (s) => [s.studio, s.kind.toLowerCase(), s.player].filter(Boolean).join(', ');
-  $('.rail').replaceChildren(
+  rail.replaceChildren(
     el('select', { 'aria-label': 'Озвучка', onchange: (e) => switchSource(Number(e.target.value)) }, P.d.sources.map((s, i) => el('option', { value: i, selected: i === P.source }, label(s)))),
     ...src.episodes.map((e, i) => el('button', { class: i === P.index ? 'now' : isSeen(e.h) ? 'seen' : '', onclick: () => { if (i !== P.index) play(P.source, i); } },
       e.name, el('small', {}, i === P.index ? 'зараз' : isSeen(e.h) ? '✓' : isStarted(e.h) ? clock(progressOf(e.h).pos / 1000) : ''))));
@@ -475,6 +532,7 @@ async function closePlayer() {
   clearInterval(p.timer);
   p.own?.destroy();
   P = null;
+  clearMediaSession();
   $('#player').hidden = true;
   $('#player').replaceChildren();
   api.fullscreen(false);
@@ -497,10 +555,16 @@ async function jump(sec) {
 }
 const skip = () => jump(setting('skip', 85));
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
-async function rate(r) { S.settings.rate = r; const v = await command('rate', r); if (v) { $('#pRate').textContent = String(r).replace('.', ',') + '×'; toast(`Швидкість ${String(r).replace('.', ',')}×`); } }
+async function rate(r) {
+  S.settings.rate = r;
+  api.setting('rate', r);
+  const v = await command('rate', r);
+  if (v) { $('#pRate').textContent = String(r).replace('.', ',') + '×'; toast(`Швидкість ${String(r).replace('.', ',')}×`); }
+}
 function rateMenu(e) {
   const b = e.currentTarget.getBoundingClientRect();
-  openMenu(b.left, b.bottom + 4, RATES.map((r) => [String(r).replace('.', ',') + '×', () => rate(r)]));
+  const curRate = P?.last?.rate || setting('rate', 1);
+  openMenu(b.left, b.bottom + 4, RATES.map((r) => [(Math.abs(r - curRate) < 0.01 ? '✓ ' : '') + String(r).replace('.', ',') + '×', () => rate(r)]), b);
 }
 let peekTimer;
 function peek() {
@@ -535,30 +599,95 @@ async function playerKey(key) {
 
 // ---------------------------------------------------------------- settings
 
+let settingsToken = 0;
 function settings() {
+  const myToken = ++settingsToken;
   const d = $('#dialog');
   const s = S.sync;
   const address = el('input', { type: 'text', id: 'srv', placeholder: '192.168.0.130', value: s.url.replace(/^http:\/\//, ''), spellcheck: 'false' });
-  const state = el('p', { id: 'srvState' }, s.url ? (s.error ? `${s.error}. Зміни не загубляться, передам пізніше.` : `Працює. Остання: ${s.last ? new Date(s.last).toLocaleTimeString('uk') : 'ще не було'}`) : 'Місце в серії, історія, озвучка й списки будуть спільні з проектором.');
+  const waitNote = s.waiting > 0 ? ` У черзі: ${s.waiting}.` : '';
+  const state = el('p', { id: 'srvState' }, s.url
+    ? (s.error ? `${s.error}. Зміни не загубляться, передам пізніше.${waitNote}` : `Працює. Остання: ${s.last ? new Date(s.last).toLocaleTimeString('uk') : 'ще не було'}.${waitNote}`)
+    : 'Місце в серії, історія, озвучка й списки будуть спільні з проектором.');
   const connect = async (url) => {
     state.textContent = 'Підключаюся…';
     S = await api.connect(url);
+    if (settingsToken !== myToken || !d.open) return;
     settings();
     drawNav();
     draw();
   };
-  const number = (k, def, min, max, label) => el('label', { class: 'row' }, label, el('input', { type: 'number', min, max, value: setting(k, def), onchange: (e) => { const v = Math.min(max, Math.max(min, Number(e.target.value) || def)); e.target.value = v; S.settings[k] = v; api.setting(k, v); } }));
+  const syncNow = async () => {
+    state.textContent = 'Синхронізую…';
+    S = await api.sync();
+    if (settingsToken !== myToken || !d.open) return;
+    settings();
+    drawNav();
+    toast(S.sync.error ? S.sync.error : 'Синхронізовано');
+  };
+  const number = (k, def, min, max, label) => el('label', { class: 'row' }, label, el('input', {
+    type: 'number', min, max, value: setting(k, def),
+    onchange: (e) => { const v = Math.min(max, Math.max(min, Number(e.target.value) || def)); e.target.value = v; S.settings[k] = v; api.setting(k, v); }
+  }));
+  const backupMsg = el('p', { class: 'muted', style: 'margin:0' });
   d.replaceChildren(
     el('h2', {}, 'Синхронізація з проектором'), state,
     el('div', { class: 'row' }, address, el('button', { class: 'main', onclick: () => address.value.trim() && connect(address.value) }, 'Підключити')),
     el('div', { class: 'row' },
-      el('button', { onclick: async () => { state.textContent = 'Шукаю сервер у мережі…'; const u = await api.discover(); if (u) connect(u); else state.textContent = 'Сервер не знайдено. Введи його адресу вручну.'; } }, 'Знайти сервер самому'),
+      el('div', { class: 'btns' },
+        el('button', {
+          onclick: async () => {
+            state.textContent = 'Шукаю сервер у мережі…';
+            const u = await api.discover();
+            if (settingsToken !== myToken || !d.open) return;
+            if (u) connect(u); else state.textContent = 'Сервер не знайдено. Введи його адресу вручну.';
+          }
+        }, 'Знайти сервер'),
+        s.url ? el('button', { onclick: syncNow }, 'Синхронізувати') : null),
       s.url ? el('button', { onclick: () => connect('') }, 'Вимкнути') : null),
     el('h2', { style: 'margin-top:22px' }, 'Перегляд'),
     el('label', { class: 'row' }, 'Вмикати наступну серію самостійно', el('input', { type: 'checkbox', checked: setting('autoNext', true), onchange: (e) => { S.settings.autoNext = e.target.checked; api.setting('autoNext', e.target.checked); } })),
     el('label', { class: 'row' }, 'Власний плеєр без реклами для Ashdi', el('input', { type: 'checkbox', checked: setting('own', true), onchange: (e) => { S.settings.own = e.target.checked; api.setting('own', e.target.checked); } })),
     number('skip', 85, 10, 300, 'Довжина опенінгу, с'), number('step', 10, 1, 120, 'Крок перемотки, с'),
-    el('div', { class: 'end' }, el('button', { onclick: () => d.close() }, 'Готово')));
+    el('h2', { style: 'margin-top:22px' }, 'Резервна копія'),
+    el('div', { class: 'row' },
+      el('div', { class: 'btns' },
+        el('button', {
+          onclick: async () => {
+            try {
+              const r = await api.backup();
+              if (r?.ok) { backupMsg.textContent = 'Збережено резервну копію.'; toast('Копію збережено'); }
+            } catch (e) { backupMsg.textContent = 'Помилка експорту: ' + fail(e); }
+          }
+        }, 'Експорт JSON'),
+        el('button', {
+          onclick: async () => {
+            try {
+              const r = await api.restore();
+              if (r?.ok) {
+                await reload();
+                drawNav();
+                draw();
+                const c = r.counts || {};
+                backupMsg.textContent = `Імпортовано: історія ${c.history || 0}, списки ${c.list || 0}, прогрес ${c.progress || 0}.`;
+                toast('Дані імпортовано');
+              }
+            } catch (e) { backupMsg.textContent = 'Помилка імпорту: ' + fail(e); }
+          }
+        }, 'Імпорт JSON')),
+      backupMsg),
+    el('h2', { style: 'margin-top:22px' }, 'Гарячі клавіші'),
+    el('div', { class: 'keys' },
+      el('span', {}, el('kbd', {}, 'Пробіл'), ' Пауза / старт'),
+      el('span', {}, el('kbd', {}, '← / →'), ' Перемотка'),
+      el('span', {}, el('kbd', {}, '↑ / ↓'), ' Гучність'),
+      el('span', {}, el('kbd', {}, 'M'), ' Без звуку'),
+      el('span', {}, el('kbd', {}, 'S'), ' Пропустити опенінг'),
+      el('span', {}, el('kbd', {}, 'N / P'), ' Наст. / попер. серія'),
+      el('span', {}, el('kbd', {}, '< / >'), ' Швидкість'),
+      el('span', {}, el('kbd', {}, 'F'), ' На весь екран')),
+    el('div', { class: 'end' }, el('span', { class: 'ver' }, `AniTube PC ${APP_VERSION}`), el('button', { onclick: () => d.close() }, 'Готово')));
+  d.onclose = () => { settingsToken++; };
   if (!d.open) d.showModal();
 }
 
@@ -604,13 +733,19 @@ $('#searchForm').onsubmit = (e) => {
   await reload();
   api.on('key', playerKey);
   api.on('fullscreen', (on) => { document.body.classList.toggle('fs', on); if (on) peek(); });
+  api.on('flush', async () => {
+    try { await saveNow(); } catch (_) {}
+    api.flushed();
+  });
   api.on('store', (s) => {
     // something came from the projector
-    const rateNow = S.settings.rate;
     S = s;
-    if (rateNow) S.settings.rate = rateNow;
     drawNav();
-    if (P) return drawRail();
+    if (P) {
+      // avoid closing an open dubbing dropdown when background sync arrives
+      if (document.activeElement?.closest?.('.rail select')) return;
+      return drawRail();
+    }
     if ((here.name === 'continue' || PAGE_OF[here.name])) { here.scroll = view.scrollTop; draw(); }
     else here.render?.();
   });

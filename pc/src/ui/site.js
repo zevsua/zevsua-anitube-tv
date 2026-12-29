@@ -37,19 +37,29 @@ const Site = (() => {
     const doc = parse(await page(p, { dlenewssortby: sort, dledirection: 'desc', set_new_sort: 'dle_sort_tags', set_direction_sort: 'dle_direction_tags' }));
     const all = new Map(list(doc).map((a) => [a.url, a]));
     const max = Math.min(maxPage(doc), 12);
-    for (let i = 2; i <= max; i++) {
-      let more;
-      try { more = list(parse(await page(`${p}page/${i}/`))); } catch (_) { break; }
+    // Page 1 sets DLE sort cookie; fetch remaining pages in parallel batches of 3
+    const BATCH = 3;
+    for (let i = 2; i <= max; i += BATCH) {
+      const nums = [];
+      for (let j = i; j < i + BATCH && j <= max; j++) nums.push(j);
+      const pages = await Promise.all(nums.map((n) => page(`${p}page/${n}/`).then((h) => list(parse(h))).catch(() => null)));
       const before = all.size;
-      more.forEach((a) => { if (!all.has(a.url)) all.set(a.url, a); });
-      if (all.size === before) break;
+      let broken = false;
+      for (const more of pages) {
+        if (!more) { broken = true; continue; }
+        more.forEach((a) => { if (!all.has(a.url)) all.set(a.url, a); });
+      }
+      if (broken || all.size === before) break;
     }
     const res = [...all.values()];
     return sort === 'rating' ? res.sort((a, b) => b.rating - a.rating) : res;
   }
 
-  async function search(q) {
-    return list(parse(await page('/index.php?do=search', { do: 'search', subaction: 'search', search_start: '0', full_search: '0', result_from: '1', story: q })));
+  async function search(q, n = 1) {
+    const form = n <= 1
+      ? { do: 'search', subaction: 'search', search_start: '0', full_search: '0', result_from: '1', story: q }
+      : { do: 'search', subaction: 'search', search_start: String(n), full_search: '0', result_from: String((n - 1) * 10 + 1), story: q };
+    return list(parse(await page('/index.php?do=search', form)));
   }
 
   const nice = (s) => (s === s.toUpperCase() ? s.charAt(0) + s.slice(1).toLowerCase() : s);

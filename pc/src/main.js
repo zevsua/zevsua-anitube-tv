@@ -1,5 +1,6 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell, webContents } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { Store, discover } = require('./store');
 const streams = require('./streams');
@@ -17,6 +18,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let win = null;
 let store = null;
 let guest = null;
+let closeFlushed = false;
+let flushTimer = null;
 
 const send = (ch, v) => { if (win && !win.isDestroyed()) win.webContents.send(ch, v); };
 
@@ -28,13 +31,14 @@ const STATE = `(()=>{const v=${FIND};return v?{pos:v.currentTime,dur:v.duration,
 /** The player shows its ad in a separate short video before the episode. We wait for its end. */
 const AD = `[...document.querySelectorAll('video')].some(v=>v.duration>0&&v.duration<=60&&!v.paused&&!v.ended)`;
 const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
+const clamp = (x, min, max, fallback) => { const n = Number(x); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback; };
 const COMMANDS = {
-  seekTo: (x) => `v.currentTime=Math.min(Math.max(0,${num(x)}),v.duration-1)`,
-  seekBy: (x) => `v.currentTime=Math.min(Math.max(0,v.currentTime+${num(x)}),v.duration-1)`,
+  seekTo: (x) => `v.currentTime=Math.max(0,Math.min(${num(x)},v.duration-1))`,
+  seekBy: (x) => `v.currentTime=Math.max(0,Math.min(v.currentTime+${num(x)},v.duration-1))`,
   toggle: () => `v.paused?v.play():v.pause()`,
   play: () => `v.play()`,
   pause: () => `v.pause()`,
-  rate: (x) => `v.playbackRate=${Math.min(3, Math.max(0.25, num(x) || 1))}`,
+  rate: (x) => `v.playbackRate=${clamp(x, 0.25, 3, 1)}`,
   volume: (x) => `v.muted=false;v.volume=Math.min(1,Math.max(0,v.volume+${num(x)}))`,
   mute: () => `v.muted=!v.muted`,
   pip: () => `document.pictureInPictureElement?document.exitPictureInPicture():v.requestPictureInPicture()`
@@ -98,24 +102,71 @@ app.on('web-contents-created', (_e, wc) => {
 
 // ---------------------------------------------------------------- window
 
+function isVisibleBounds(b) {
+  if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return false;
+  return screen.getAllDisplays().some((d) => {
+    const a = d.workArea;
+    return b.x + 80 > a.x && b.x < a.x + a.width - 80 && b.y + 80 > a.y && b.y < a.y + a.height - 80;
+  });
+}
+
+function saveWindowBounds() {
+  if (!win || win.isDestroyed()) return;
+  const b = win.getNormalBounds();
+  store.setSetting('window', { x: b.x, y: b.y, width: b.width, height: b.height, max: win.isMaximized() });
+}
+
+function finishClose() {
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+  if (closeFlushed) return;
+  closeFlushed = true;
+  if (win && !win.isDestroyed()) win.close();
+}
+
 function createWindow() {
-  const size = store.data.settings.window || {};
-  win = new BrowserWindow({
-    width: size.width || 1360, height: size.height || 860, minWidth: 900, minHeight: 600,
+  const saved = store.data.settings.window || {};
+  const opts = {
+    width: saved.width || 1360, height: saved.height || 860, minWidth: 900, minHeight: 600,
     backgroundColor: '#14161c', title: 'AniTube', autoHideMenuBar: true, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, webviewTag: true }
-  });
+  };
+  if (isVisibleBounds(saved)) { opts.x = saved.x; opts.y = saved.y; }
+  win = new BrowserWindow(opts);
   win.removeMenu();
-  if (size.max) win.maximize();
+  if (saved.max) win.maximize();
   win.once('ready-to-show', () => win.show());
   win.on('enter-full-screen', () => send('fullscreen', true));
   win.on('leave-full-screen', () => send('fullscreen', false));
   win.on('focus', () => store.sync());
-  win.on('close', () => {
-    const b = win.getNormalBounds();
-    store.setSetting('window', { width: b.width, height: b.height, max: win.isMaximized() });
+  win.on('close', (e) => {
+    saveWindowBounds();
+    // Ask renderer to flush active video progress before closing
+    if (!closeFlushed && win && !win.isDestroyed()) {
+      e.preventDefault();
+      send('flush', true);
+      if (!flushTimer) flushTimer = setTimeout(finishClose, 1500);
+    }
   });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => {
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    win = null;
+  });
+  win.webContents.on('context-menu', (_e, params) => {
+    if (!params.isEditable && !params.selectionText) return;
+    const items = [];
+    if (params.isEditable) {
+      items.push(
+        { role: 'cut', label: 'Вирізати', enabled: params.editFlags.canCut },
+        { role: 'copy', label: 'Копіювати', enabled: params.editFlags.canCopy },
+        { role: 'paste', label: 'Вставити', enabled: params.editFlags.canPaste },
+        { type: 'separator' },
+        { role: 'selectAll', label: 'Виділити все', enabled: params.editFlags.canSelectAll }
+      );
+    } else if (params.selectionText) {
+      items.push({ role: 'copy', label: 'Копіювати' });
+    }
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12' && !app.isPackaged) win.webContents.openDevTools({ mode: 'detach' });
   });
@@ -183,17 +234,64 @@ app.whenReady().then(() => {
     } catch (_) { return null; }
   });
 
+  /** fetch subtitle text via main process to avoid CDN CORS issues */
+  handle('sub', async (rawUrl) => {
+    let u;
+    try { u = new URL(String(rawUrl)); } catch (_) { return ''; }
+    if (u.protocol !== 'https:' && !(TEST_HOST && u.host === TEST_HOST)) return '';
+    try {
+      const headers = streams.MEDIA.test(u.host) ? { Referer: 'https://ashdi.vip/' } : {};
+      const r = await session.fromPartition('persist:player').fetch(u.href, { headers, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) return '';
+      const len = Number(r.headers.get('content-length') || 0);
+      if (len > 5 * 1024 * 1024) return '';
+      const text = await r.text();
+      return text.length <= 5 * 1024 * 1024 ? text : '';
+    } catch (_) { return ''; }
+  });
+
   handle('store', () => store.view());
   handle('progress', (i, p, d) => { store.setProgress(String(i), num(p), num(d)); });
   handle('history', (a, ep, i) => { store.addHistory(a, String(ep), String(i)); });
   handle('unhistory', (u) => { store.removeHistory(String(u)); store.sync(); });
   handle('source', (id, s) => { store.setSource(num(id), String(s)); });
   handle('list', (a, st) => { store.setList(a, num(st)); store.sync(); });
-  handle('setting', (k, v) => { if (['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs'].includes(k)) store.setSetting(k, v); });
+  handle('setting', (k, v) => {
+    const allowed = ['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate'];
+    if (!allowed.includes(k)) return;
+    if (k === 'rate') v = clamp(v, 0.25, 3, 1);
+    else if (k === 'skip') v = Math.round(clamp(v, 10, 300, 85));
+    else if (k === 'step') v = Math.round(clamp(v, 1, 120, 10));
+    else if (k === 'volume') v = Math.round(clamp(v, 0, 1, 1) * 100) / 100;
+    store.setSetting(k, v);
+  });
 
   handle('sync', async () => { await store.sync(); return store.view(); });
   handle('connect', async (url) => { store.connect(String(url)); await store.sync(); return store.view(); });
   handle('discover', () => discover());
+
+  handle('backup', async () => {
+    const r = await dialog.showSaveDialog(win, {
+      title: 'Зберегти резервну копію AniTube',
+      defaultPath: `anitube-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    await fs.promises.writeFile(r.filePath, JSON.stringify(store.exportSnapshot(), null, 2), 'utf8');
+    return { ok: true, filePath: r.filePath };
+  });
+  handle('restore', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Відновити резервну копію AniTube',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    const text = await fs.promises.readFile(r.filePaths[0], 'utf8');
+    const counts = store.importSnapshot(JSON.parse(text));
+    await store.sync();
+    return { ok: true, counts };
+  });
 
   handle('video', async () => (await videoState())?.s ?? null);
   handle('command', command);
@@ -201,6 +299,7 @@ app.whenReady().then(() => {
     // many players load the video only after a click on the big button in the middle
     if (!guest || guest.isDestroyed()) return;
     const el = webContents.fromId(guest.id);
+    if (!el || el.isDestroyed()) return;
     return el.executeJavaScript('[innerWidth,innerHeight]').then(([w, h]) => {
       const at = { x: Math.round(w / 2), y: Math.round(h / 2), button: 'left', clickCount: 1 };
       el.sendInputEvent({ type: 'mouseMove', ...at });
@@ -209,6 +308,7 @@ app.whenReady().then(() => {
     }).catch(() => {});
   });
   handle('fullscreen', (on) => win.setFullScreen(on === undefined ? !win.isFullScreen() : !!on));
+  handle('flushed', () => { finishClose(); });
 
   createWindow();
   store.sync();
@@ -218,7 +318,9 @@ app.whenReady().then(() => {
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.on('window-all-closed', async () => {
   // the last minutes of the episode must reach the projector
-  await Promise.race([store.sync(), new Promise((r) => setTimeout(r, 2500))]);
-  try { store.saveNow(); } catch (_) {}
+  if (store) {
+    await Promise.race([store.sync(), new Promise((r) => setTimeout(r, 2500))]);
+    try { store.saveNow(); } catch (_) {}
+  }
   app.quit();
 });

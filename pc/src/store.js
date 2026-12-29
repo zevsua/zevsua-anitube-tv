@@ -16,6 +16,7 @@ class Store {
     this.file = file;
     this.fetch = fetchImpl;
     this.onChange = () => {};
+    this.error = '';
     this.data = { progress: {}, history: {}, source: {}, list: {}, settings: {}, sync: { url: '', id: '', rev: 0, last: 0, pending: {} } };
     try {
       const d = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -77,6 +78,75 @@ class Store {
     return { progress, source, list, settings, history, sync: { url: sync.url, last: sync.last, error: this.error || '', waiting: Object.keys(sync.pending).length } };
   }
 
+  exportSnapshot() {
+    const { progress, history, source, list, settings } = this.data;
+    return { app: 'anitube-pc', version: 1, exportedAt: Date.now(), progress, history, source, list, settings };
+  }
+
+  /** Merges an exported snapshot without overwriting newer local records. */
+  importSnapshot(raw) {
+    if (!raw || typeof raw !== 'object') throw new Error('Некоректний файл резервної копії');
+    const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+    if (!isObj(raw.progress) && !isObj(raw.history) && !isObj(raw.list) && !isObj(raw.source) && !isObj(raw.settings)) {
+      throw new Error('У файлі немає даних AniTube');
+    }
+    const counts = { progress: 0, history: 0, list: 0, source: 0 };
+    if (isObj(raw.progress)) {
+      for (const [k, v] of Object.entries(raw.progress)) {
+        if (!isObj(v) || !(Number(v.dur) > 0)) continue;
+        const t = Number(v.t) || 1;
+        if (!this.data.progress[k] || t > (this.data.progress[k].t || 0)) {
+          const item = { pos: Math.round(Number(v.pos) || 0), dur: Math.round(Number(v.dur)) };
+          this.data.progress[k] = { ...item, t };
+          this.mark('p:' + k, item, t);
+          counts.progress++;
+        }
+      }
+    }
+    if (isObj(raw.history)) {
+      for (const [u, v] of Object.entries(raw.history)) {
+        if (!isObj(v) || !v.url || !v.title) continue;
+        const t = Number(v.t) || 1;
+        if (!this.data.history[u] || t > (this.data.history[u].t || 0)) {
+          const { t: _t, ...rest } = v;
+          this.data.history[u] = { ...rest, t };
+          this.mark('h:' + u, rest, t);
+          counts.history++;
+        }
+      }
+    }
+    if (isObj(raw.source)) {
+      for (const [id, v] of Object.entries(raw.source)) {
+        if (!isObj(v) || typeof v.src !== 'string') continue;
+        const t = Number(v.t) || 1;
+        if (!this.data.source[id] || t > (this.data.source[id].t || 0)) {
+          this.data.source[id] = { src: v.src, t };
+          this.mark('s:' + id, { src: v.src }, t);
+          counts.source++;
+        }
+      }
+    }
+    if (isObj(raw.list)) {
+      for (const [id, v] of Object.entries(raw.list)) {
+        if (!isObj(v) || !v.id || !v.title || !v.url) continue;
+        const added = Number(v.added) || 1;
+        if (!this.data.list[id] || added > (this.data.list[id].added || 0)) {
+          this.data.list[id] = { ...v, added };
+          this.mark('l:' + id, this.data.list[id], added);
+          counts.list++;
+        }
+      }
+    }
+    if (isObj(raw.settings)) {
+      for (const k of ['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate']) {
+        if (raw.settings[k] !== undefined && this.data.settings[k] === undefined) this.data.settings[k] = raw.settings[k];
+      }
+    }
+    this.saveNow();
+    this.onChange();
+    return counts;
+  }
+
   // ---- sync
   everything() {
     const d = this.data;
@@ -113,6 +183,7 @@ class Store {
   async syncOnce() {
     const s = this.data.sync;
     const sent = Object.entries(s.pending);
+    const prevError = this.error || '';
     try {
       const r = await this.fetch(s.url + '/sync', {
         method: 'POST',
@@ -135,10 +206,11 @@ class Store {
       s.last = Date.now();
       this.error = '';
       this.save();
-      if (changed) this.onChange();
+      if (changed || prevError !== '' || sent.length > 0) this.onChange();
       return lost ? this.syncOnce() : true;
     } catch (e) {
       this.error = /fetch|abort|timeout|ECONN|network/i.test(String(e.message)) ? 'Сервер не відповідає' : e.message;
+      if (this.error !== prevError) this.onChange();
       return false;
     }
   }
@@ -147,9 +219,16 @@ class Store {
 function normalize(url) {
   let u = String(url || '').trim().replace(/\/+$/, '');
   if (!u) return '';
-  if (!/^https?:\/\//.test(u)) u = 'http://' + u;
-  if (!/:\d+$/.test(u)) u += ':8377';
-  return u;
+  if (!/^https?:\/\//i.test(u)) u = 'http://' + u;
+  try {
+    const parsed = new URL(u);
+    if (!parsed.port && parsed.protocol === 'http:' && (parsed.pathname === '/' || parsed.pathname === '')) {
+      parsed.port = '8377';
+    }
+    return parsed.href.replace(/\/+$/, '');
+  } catch (_) {
+    return u;
+  }
 }
 
 /** Asks the home network where the sync server is. */
@@ -164,14 +243,19 @@ function discover(port = 8377, wait = 2500) {
       if (r) finish(`http://${from.address}:${r[1]}`);
     });
     sock.bind(() => {
-      sock.setBroadcast(true);
+      try { sock.setBroadcast(true); } catch (_) { return finish(''); }
       const to = new Set(['255.255.255.255']);
-      for (const list of Object.values(os.networkInterfaces())) for (const i of list) {
-        if (i.family !== 'IPv4') continue;
-        const ip = i.address.split('.').map(Number), mask = i.netmask.split('.').map(Number);
-        to.add(ip.map((b, n) => (b | (~mask[n] & 255))).join('.'));
+      for (const list of Object.values(os.networkInterfaces())) {
+        if (!list) continue;
+        for (const i of list) {
+          if (i.family !== 'IPv4' || i.internal || !i.netmask) continue;
+          const ip = i.address.split('.').map(Number), mask = i.netmask.split('.').map(Number);
+          to.add(ip.map((b, n) => (b | (~mask[n] & 255))).join('.'));
+        }
       }
-      for (const a of to) sock.send('anitube-sync?', port, a, () => {});
+      for (const a of to) {
+        try { sock.send('anitube-sync?', port, a, () => {}); } catch (_) {}
+      }
     });
     setTimeout(() => finish(''), wait);
   });
