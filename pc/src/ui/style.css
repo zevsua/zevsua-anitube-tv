@@ -218,8 +218,8 @@ table { border-collapse: collapse; margin-top: 10px; } td, th { text-align: left
 .wadd { position: relative; margin-top: 8px; }
 .wadd input { width: 100%; background: var(--card); border: 1px solid transparent; border-radius: 8px; padding: 10px 14px; } .wadd input:focus { border-color: var(--accent); outline: none; }
 .found { margin-top: 6px; max-height: 330px; overflow-y: auto; background: #1d212a; border: 1px solid var(--line); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-.found button { flex: none; background: none; display: flex; gap: 12px; align-items: center; text-align: left; padding: 6px 8px; } .found button:hover { background: var(--hover); }
-.found img, .found button i { width: 32px; height: 46px; object-fit: cover; border-radius: 4px; flex: none; } .found button.has::after { content: '✓'; color: var(--ok); margin-left: auto; } .found .sub { margin: 6px 8px; }
+.found .add { flex: 1; background: none; display: flex; gap: 12px; align-items: center; text-align: left; padding: 6px 8px; } .found .add:hover { background: var(--hover); } .fitem { display: flex; align-items: center; flex: none; } .found > .add { flex: none; } .fitem .link { font-size: 13.5px; padding: 6px 10px; }
+.found img, .found .add i { width: 32px; height: 46px; object-fit: cover; border-radius: 4px; flex: none; } .found .add.has::after { content: '✓'; color: var(--ok); margin-left: auto; } .found .sub { margin: 6px 8px; }
 .witem { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .witem > i { width: 12px; height: 12px; border-radius: 3px; flex: none; } .wt { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .witem small { color: var(--dim); font-size: 13.5px; font-variant-numeric: tabular-nums; } .witem input { width: 86px; background: var(--card); border: 0; border-radius: 8px; padding: 6px 10px; }
@@ -227,3 +227,10 @@ table { border-collapse: collapse; margin-top: 10px; } td, th { text-align: left
 .witem.gone .wt { text-decoration: line-through; color: var(--dim); } .witem.gone > i { opacity: .35; }
 .wlist .note { padding: 10px 0; }
 @media (max-width: 1050px) { .wheel { grid-template-columns: minmax(0, 1fr); } .wleft { position: static; } }
+button.wt { background: none; text-align: left; padding: 4px 0; } button.wt:hover { background: none; color: #ffc873; } button.wt:disabled { opacity: 1; color: inherit; }
+
+/* quick look */
+#peek { position: fixed; z-index: 14; width: 520px; background: #1d212a; border: 1px solid #3a4152; border-radius: 14px; padding: 14px; display: flex; gap: 16px; align-items: flex-start; box-shadow: 0 16px 50px rgba(0, 0, 0, .65); pointer-events: none; }
+#peek img, #peek > i { width: 200px; aspect-ratio: 2/3; object-fit: cover; border-radius: 9px; flex: none; background: var(--card); }
+#peek div { display: flex; flex-direction: column; gap: 7px; } #peek b { font-size: 18px; line-height: 1.25; } #peek .gold { color: #ffc873; } #peek .facts { color: var(--dim); font-size: 13.5px; }
+#peek p { margin: 0; font-size: 14px; color: #cfd4df; display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; }

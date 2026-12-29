@@ -62,6 +62,22 @@ const Site = (() => {
     return list(parse(await page('/index.php?do=search', form)));
   }
 
+  /** what the anime is about, for a quick look: one request, without the episodes */
+  function about(doc) {
+    const t = text(doc.querySelector('.story_c')) || text(doc.querySelector('article.story'));
+    const get = (re) => (re.exec(t) || [])[1]?.trim() || '';
+    const rate = Number((/^\d+(?:[.,]\d+)?/.exec(text(doc.querySelector('.lexington-box span'))) || ['0'])[0].replace(',', '.'));
+    return {
+      year: get(/Рік[^:]{0,20}:\s*(\d{4})/),
+      genres: get(/Жанр[^:]{0,3}:\s*(.{1,200}?)\s*(?:Режисер|Серій|Переклад|Ролі|Студія|Сценари|Автор|Тривалість|Країна|$)/),
+      episodes: get(/Серій:\s*(\d+ з [\d?X]+)/i),
+      rating: rate > 0 && rate <= 10 ? rate : 0,
+      description: (text(doc.querySelector('.story_c_text')) || doc.querySelector('meta[property="og:description"]')?.getAttribute('content') || '').replace(/^Дивитися .{1,200}? онлайн /, ''),
+      poster: doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || ''
+    };
+  }
+  async function brief(url) { const b = about(parse(await page(pathOf(url)))); return { ...b, poster: b.poster && abs(b.poster) }; }
+
   /** "All parts" of the anime in their order; the page marks itself as the current one */
   function series(doc, url) {
     const out = [...doc.querySelectorAll('.afc-grid .afc')].map((c) => {
@@ -101,7 +117,12 @@ const Site = (() => {
 
   // ---- account
   const userName = (html) => parse(html).querySelector('#logform .log_ava img')?.getAttribute('alt')?.trim() || '';
-  const whoAmI = async () => userName(await page('/'));
+  /** the name, and how many titles the site itself counts in the lists: it writes them into every page as "id/status|id/status" */
+  const whoAmI = async () => {
+    const html = await page('/');
+    const m = /new\s+MyLists\(\s*(["'])([\d/|]*)\1/.exec(html);
+    return { name: userName(html), count: m ? m[2].split('|').filter((x) => /^\d+\/[234]$/.test(x)).length : 0 };
+  };
   const KINDS = { watch: 3, will: 2, seen: 4 };
 
   /** everything in the lists of the account; any failure fails the whole reading */
@@ -127,7 +148,7 @@ const Site = (() => {
     const raw = await page('/mylists/', { news_id: String(id), status_id: String(status) }, true);
     let j = null;
     try { j = JSON.parse(raw); } catch (_) {}
-    if (!j?.success) throw new Error(j?.message || 'Сайт не зберіг зміну');
+    if (!j || j.success === false) throw new Error(j?.message || 'Сайт не зберіг зміну');
   }
 
   const nice = (s) => (s === s.toUpperCase() ? s.charAt(0) + s.slice(1).toLowerCase() : s);
@@ -208,5 +229,5 @@ const Site = (() => {
     return m ? m[1] : name.trim();
   }
 
-  return { GENRES, browse, userName, whoAmI, lists, send, series, init: (b, p) => { base = b; page = p; }, list, latest, season, search, details, playlists, describe, seasons, short, parse };
+  return { brief, GENRES, browse, userName, whoAmI, lists, send, series, init: (b, p) => { base = b; page = p; }, list, latest, season, search, details, playlists, describe, seasons, short, parse };
 })();

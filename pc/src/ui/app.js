@@ -66,6 +66,7 @@ function back() {
 function draw() {
   ticket++;
   closeMenu();
+  hidePeek();
   view.replaceChildren();
   view.onscroll = null;
   $('#back').disabled = !past.length;
@@ -121,6 +122,43 @@ function cardMenu(e, a, opt) {
   if (freshOf(a.id).length) items.push(['Прибрати позначку нових серій', async () => { await api.freshClear(a.id); await reload(); here.scroll = view.scrollTop; draw(); }]);
   openMenu(e.clientX, e.clientY, items);
 }
+
+// ---- a quick look at an anime: big poster and what it is about, while the mouse is over its name
+let peekWait = null, peekOf = null;
+function hidePeek() { clearTimeout(peekWait); peekOf = null; $('#peek').hidden = true; }
+function withPeek(node, a) {
+  if (!a.url) return node;
+  const on = () => { clearTimeout(peekWait); peekWait = setTimeout(() => { if (node.isConnected) showPeek(node, a); }, 160); };
+  node.addEventListener('mouseenter', on);
+  node.addEventListener('focusin', on);
+  node.addEventListener('mouseleave', hidePeek);
+  node.addEventListener('focusout', hidePeek);
+  return node;
+}
+function showPeek(node, a) {
+  const box = $('#peek');
+  peekOf = a;
+  const fill = (b, wait) => {
+    const facts = b && [b.year, b.episodes && b.episodes + ' серій', b.genres].filter(Boolean).join(' · ');
+    const st = statusOf(a.id);
+    box.replaceChildren(a.poster || b?.poster ? el('img', { src: a.poster || b.poster, alt: '' }) : el('i', {}), el('div', {},
+      el('b', {}, a.title),
+      b?.rating || st ? el('span', { class: 'gold' }, [b?.rating ? '★ ' + b.rating.toFixed(1).replace('.', ',') : '', LIST[st]].filter(Boolean).join(' · ')) : null,
+      facts ? el('span', { class: 'facts' }, facts) : null,
+      el('p', {}, wait ? 'Завантажую…' : b?.description || 'Опису на сайті немає.')));
+    box.hidden = false;
+    // beside the list, so that it does not cover the other names; if there is no room, over or under the line
+    const r = (node.closest('.witem') || node).getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    const side = r.left - w - 14 >= 8;
+    const top = side ? r.top + r.height / 2 - h / 2 : r.bottom + 8 + h <= innerHeight - 8 ? r.bottom + 8 : r.top - h - 8;
+    box.style.left = Math.max(8, side ? r.left - w - 14 : Math.min(r.left, innerWidth - w - 8)) + 'px';
+    box.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
+  };
+  const known = cache.get('b' + a.url);
+  fill(known?.v, !known);
+  if (!known) cached('b' + a.url, () => Site.brief(a.url)).then((b) => { if (peekOf === a) fill(b); }).catch(() => { if (peekOf === a) fill({ description: 'Не вдалося завантажити опис.' }); });
+}
+
 function openMenu(x, y, items, anchor = null) {
   const m = $('#menu');
   m.replaceChildren(...items.map(([t, f]) => el('button', { role: 'menuitem', onclick: () => { closeMenu(); f(); } }, t)));
@@ -833,9 +871,10 @@ const sitePush = () => S.site.name && inTurn(async () => {
 const siteSync = (first = '') => (S.site.name || first) && inTurn(async () => {
   try {
     const name = first || S.site.name;
-    const me = await Site.whoAmI();
+    const { name: me, count } = await Site.whoAmI();
     if (!me) throw new Error('Вхід на сайті застарів, увійди ще раз');
     const remote = await Site.lists(me);
+    if (!remote.length && count) throw new Error(`На сайті у списках ${count} аніме, але він їх не віддав`);
     if (!first && S.site.name !== name) return;
     await api.siteMerge(me, remote, !!first);
     await reload();
