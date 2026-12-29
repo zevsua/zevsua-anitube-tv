@@ -70,6 +70,32 @@ object Store {
 
     fun putSource(animeId: Int, src: String, at: Long) = p.edit().putString("src_$animeId", src).putLong("srcat_$animeId", at).apply()
 
+    // ---- openings, in seconds; marked once for the whole anime
+    class Opening(val a: Int, val b: Int, val auto: Boolean, val at: Long) {
+        fun json(): JSONObject = JSONObject().put("a", a).put("b", b).put("auto", auto)
+    }
+
+    fun opening(animeId: Int): Opening? = p.getString("op_$animeId", null)?.let { s ->
+        try { JSONObject(s).let { Opening(it.getInt("a"), it.getInt("b"), it.optBoolean("auto", true), it.optLong("t", 1)) } } catch (e: Exception) { null }
+    }
+
+    fun allOpenings(): Map<Int, Opening> = p.all.keys.filter { it.startsWith("op_") }
+        .mapNotNull { k -> k.substring(3).toIntOrNull()?.let { id -> opening(id)?.let { id to it } } }.toMap()
+
+    /** v = null: forget. Also what comes from the PC. */
+    fun putOpening(animeId: Int, v: JSONObject?, t: Long) {
+        val ok = v != null && v.optInt("a", -1) >= 0 && v.optInt("b") > v.optInt("a")
+        p.edit().putString("op_$animeId", if (ok) Opening(v!!.optInt("a"), v.optInt("b"), v.optBoolean("auto", true), t).json().put("t", t).toString() else null).apply()
+    }
+
+    fun setOpening(animeId: Int, o: Opening?) {
+        if (animeId == 0) return
+        val now = System.currentTimeMillis()
+        val v = o?.json()
+        putOpening(animeId, v, now)
+        Sync.put("o:$animeId", v ?: JSONObject().put("gone", true), now)
+    }
+
     // ---- lists
     var listsJson: String
         get() = p.getString("lists", "[]") ?: "[]"

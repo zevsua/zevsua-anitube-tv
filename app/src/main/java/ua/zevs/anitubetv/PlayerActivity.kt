@@ -66,6 +66,10 @@ class PlayerActivity : TvActivity() {
     private var onScreen = false
     private var playingSince = 0L
 
+    /** the opening is skipped by itself once per episode: whoever goes back wants to see it */
+    private var openingDone = false
+    private var markFrom = -1
+
     private val commitSeek = Runnable { applySeek() }
     private val retry = Runnable { playEpisode(index, retryPos) }
     private val syncTick = object : Runnable {
@@ -77,6 +81,7 @@ class PlayerActivity : TvActivity() {
         override fun run() {
             updateOsd()
             saveProgress()
+            autoSkip()
             if (playingSince > 0 && System.currentTimeMillis() - playingSince > 15_000) retries = 0
             Bg.main.postDelayed(this, 1000)
         }
@@ -110,7 +115,8 @@ class PlayerActivity : TvActivity() {
         buildPlayer()
         osdTitle.text = Session.anime?.title ?: ""
         setUpButtons()
-        playEpisode(index)
+        // "open on the projector" says where to begin
+        playEpisode(index, if (savedInstanceState == null) intent.getLongExtra("at", -1) else -1)
         Bg.main.post(ticker)
     }
 
@@ -209,6 +215,7 @@ class PlayerActivity : TvActivity() {
         if (startAt < 0) retries = 0
         saveProgress(force = true)
         resolving?.cancel()
+        if (i != index || startAt < 0) { openingDone = false; markFrom = -1 }
         index = i
         Session.index = i
         errorState = false
@@ -451,14 +458,46 @@ class PlayerActivity : TvActivity() {
     private fun skipOpening() {
         val p = player ?: return
         if (currentUrl == null) return
-        val len = Store.skipLen
+        val o = opening()
+        val len = if (o != null) o.b - o.a else Store.skipLen
         val from = if (seekTarget >= 0) seekTarget else p.currentPosition
+        openingDone = true
         cancelSeek()
         val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        val target = (from + len * 1000L).coerceAtMost(maxOf(0, dur - 1000))
+        val inside = o != null && from >= (o.a - 5) * 1000L && from < (o.b - 1) * 1000L
+        val target = (if (inside) o!!.b * 1000L else from + len * 1000L).coerceAtMost(maxOf(0, dur - 1000))
         p.seekTo(target)
         toast("Опенінг пропущено, ${clock(target)}")
         showOsd()
+    }
+
+    private fun opening() = Session.anime?.let { Store.opening(it.id) }
+
+    private fun autoSkip() {
+        val p = player ?: return
+        val o = opening() ?: return
+        if (!o.auto || openingDone || markFrom >= 0 || seekTarget >= 0 || currentUrl == null || !p.isPlaying) return
+        val pos = p.currentPosition / 1000
+        if (pos < o.a || pos >= o.b - 3 || p.duration / 1000 < o.b + 60) return
+        openingDone = true
+        p.seekTo(o.b * 1000L)
+        toast("Опенінг пропущено")
+    }
+
+    /** First the beginning, then the end. */
+    private fun markOpening(pos: Int) {
+        val a = markFrom
+        val id = Session.anime?.id ?: return
+        when {
+            a < 0 || pos <= a || pos - a > 300 -> { markFrom = pos; toast("Початок: ${clock(pos * 1000L)}. Відкрий меню ще раз у кінці опенінгу") }
+            pos - a < 10 -> toast("Закоротко. Познач кінець опенінгу")
+            else -> {
+                markFrom = -1
+                openingDone = true
+                Store.setOpening(id, Store.Opening(a, pos, true, 0))
+                toast("Опенінг ${clock(a * 1000L)}–${clock(pos * 1000L)}, далі пропускатиму сам")
+            }
+        }
     }
 
     private fun togglePause() {
@@ -483,6 +522,16 @@ class PlayerActivity : TvActivity() {
             Row("Усі серії") to { showEpisodeList() }
         )
         if (Session.sources.size > 1) rows.add(Row("Озвучка") to { showVoices() })
+        // the place when the menu was opened, not when the button was found in it
+        val here = ((player?.currentPosition ?: 0) / 1000).toInt()
+        val id = Session.anime?.id ?: 0
+        if (id != 0 && currentUrl != null) {
+            rows.add((if (markFrom < 0) Row("Опенінг починається тут", clock(here * 1000L)) else Row("Опенінг закінчується тут", clock(here * 1000L))) to { markOpening(here) })
+            opening()?.let { o ->
+                rows.add(Row("Пропускати опенінг самому", if (o.auto) "так" else "ні") to { Store.setOpening(id, Store.Opening(o.a, o.b, !o.auto, 0)); toast(if (o.auto) "Не пропускатиму" else "Пропускатиму сам") })
+                rows.add(Row("Забути позначки опенінгу") to { Store.setOpening(id, null); toast("Позначки прибрано") })
+            }
+        }
         rows.add(Row("З початку серії") to { player?.seekTo(0); toast("З початку") })
         Session.anime?.takeIf { it.id != 0 }?.let { a ->
             rows.add(Row("Мій список", Lists.name(Lists.status(a.id)) ?: "") to { MainActivity.askList(this, a) {} })

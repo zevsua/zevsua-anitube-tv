@@ -35,7 +35,7 @@ jobs:
       - name: The program updates itself
         shell: pwsh
         run: |
-          npx electron-builder --win --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=next
+          npx electron-builder --win --publish never "-c.extraMetadata.version=99.0.0" "-c.directories.output=next"
           if ($LASTEXITCODE) { throw "build" }
           $setup = Get-ChildItem dist/AniTube-PC-*.exe | Select-Object -First 1
           Start-Process $setup.FullName -ArgumentList /S -Wait

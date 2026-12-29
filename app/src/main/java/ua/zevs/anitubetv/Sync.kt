@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Shares progress, history, chosen dubs and lists with the PC program through a small server
  * in the home network (server/server.js). For every record the newest change wins.
- * Keys: p:<hash of the episode address>, h:<anime address>, s:<anime id>, l:<anime id>.
+ * Keys: p:<hash of the episode address>, h:<anime address>, s:<anime id>, l:<anime id>, o:<anime id> (opening).
  * Main thread only, the network itself works in the background.
  */
 object Sync {
@@ -62,6 +62,7 @@ object Sync {
             for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { m["h:" + it.optString("url")] = it.optLong("t", 1000L - i) to history(it) }
         }
         Store.allSources().forEach { (id, s) -> m["s:$id"] = s.second to JSONObject().put("src", s.first) }
+        Store.allOpenings().forEach { (id, o) -> m["o:$id"] = o.at to o.json() }
         Lists.all().filter { it.status != Lists.NONE }.forEach { m["l:${it.id}"] = maxOf(1L, it.added) to list(it) }
         return m
     }
@@ -130,7 +131,9 @@ object Sync {
             }
             error = null
             val now = pending()
-            sent.forEach { (k, p) -> if (now[k] === p) now.remove(k) }
+            // a server that was not updated throws the openings away: keep them for later
+            val old = body.optInt("v") < 2
+            sent.forEach { (k, p) -> if (now[k] === p && !(old && k.startsWith("o:"))) now.remove(k) }
             val items = body.getJSONArray("items")
             var changed = false
             for (i in 0 until items.length()) {
@@ -159,6 +162,7 @@ object Sync {
             'p' -> Store.putProgress(id, v.optLong("pos"), v.optLong("dur"), t)
             'h' -> Store.putHistory(id, if (v.optBoolean("gone")) null else v, t)
             's' -> id.toIntOrNull()?.let { Store.putSource(it, v.optString("src"), t) }
+            'o' -> id.toIntOrNull()?.let { Store.putOpening(it, if (v.optBoolean("gone")) null else v, t) }
             'l' -> id.toIntOrNull()?.let {
                 Lists.fromSync(AnimeItem(it, v.optString("title"), v.optString("url"), v.optString("poster").ifBlank { null }), v.optInt("status"), v.optLong("added"))
             }
