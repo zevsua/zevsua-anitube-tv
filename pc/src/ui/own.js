@@ -9,7 +9,7 @@ function ownPlayer(stage, stream, opt) {
   const time = el('span', { class: 'time' }, '0:00');
   const total = el('span', { class: 'time' }, '0:00');
   const bar = el('input', { type: 'range', class: 'seek', min: 0, max: 1000, value: 0, step: 'any', 'aria-label': 'Перемотка' });
-  const hint = el('div', { class: 'hint', hidden: true });
+  const hint = el('div', { class: 'hint', hidden: true }, el('span'));
   const vol = el('input', { type: 'range', class: 'vol', min: 0, max: 1, step: 0.05, 'aria-label': 'Гучність' });
   const button = (icon, label, f, extra = {}) => el('button', { class: 'ico', title: label, 'aria-label': label, onclick: (e) => { f(e); e.currentTarget?.blur(); }, ...extra }, icon);
   const bPlay = button('', 'Пауза (пробіл)', () => toggle());
@@ -198,6 +198,83 @@ function ownPlayer(stage, stream, opt) {
   }
   if (direct) showButtons();
 
+  let hintAt = 0;
+  /** the picture must not leave the screen at the ends of the bar */
+  function placeHint() {
+    const half = hint.offsetWidth / 2;
+    hint.style.left = Math.min(bar.offsetWidth - half, Math.max(half, hintAt)) + 'px';
+  }
+
+  // ---- frames over the seek bar: a second small video in the worst quality, opened at the first need
+  const preview = (() => {
+    const EVERY = 10; // one frame for so many seconds
+    const frames = new Map();
+    let v = null, h = null, want = -1, busy = -1, wait = null, stuck = null;
+    const show = (c) => { const old = hint.querySelector('canvas'); if (old === c) return; old?.remove(); if (c) hint.prepend(c); placeHint(); };
+    function open() {
+      v = document.createElement('video');
+      v.crossOrigin = 'anonymous';
+      v.muted = true;
+      v.preload = 'auto';
+      v.addEventListener('seeked', take);
+      if (direct) { const all = levels(); v.src = stream.videos[all.length ? all[all.length - 1].i : 0].url; return; }
+      h = new Hls({ startLevel: 0, autoStartLoad: false, maxBufferLength: 1, maxMaxBufferLength: 2, backBufferLength: 0 });
+      h.on(Hls.Events.MANIFEST_PARSED, () => {
+        h.loadLevel = h.levels.reduce((b, l, i) => (l.bitrate < h.levels[b].bitrate ? i : b), 0);
+        next();
+      });
+      h.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) close(); });
+      h.loadSource(stream.videos[0].url);
+      h.attachMedia(v);
+    }
+    function next() {
+      if (!v || busy >= 0 || want < 0 || frames.has(want) || (h && !h.levels?.length)) return;
+      busy = want;
+      const t = Math.min(busy * EVERY, Math.max(0, dur() - 1)) + 0.1;
+      h?.startLoad(t);
+      const go = () => { if (v) v.currentTime = t; };
+      if (v.readyState) go(); else v.addEventListener('loadedmetadata', go, { once: true });
+      clearTimeout(stuck);
+      stuck = setTimeout(() => { busy = -1; }, 6000);
+    }
+    function take() {
+      if (busy < 0) return;
+      const at = busy;
+      const draw = () => {
+        if (!v || !v.videoWidth || busy !== at) return;
+        const c = document.createElement('canvas');
+        c.width = 320;
+        c.height = Math.round(320 * v.videoHeight / v.videoWidth);
+        try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); } catch (_) { return; }
+        frames.set(at, c);
+        if (frames.size > 160) frames.delete(frames.keys().next().value);
+        h?.stopLoad();
+        busy = -1;
+        if (at === want) show(c); else next();
+      };
+      if (v.readyState >= 2) draw(); else v.addEventListener('loadeddata', draw, { once: true });
+    }
+    function close() {
+      clearTimeout(wait); clearTimeout(stuck);
+      h?.destroy(); h = null;
+      if (v) { v.removeAttribute('src'); v.load(); v = null; }
+      busy = -1;
+    }
+    return {
+      at(sec) {
+        const n = Math.floor(sec / EVERY);
+        if (n === want) return;
+        want = n;
+        show(frames.get(n) || null);
+        clearTimeout(wait);
+        // not for every pixel the mouse runs over
+        if (!frames.has(n)) wait = setTimeout(() => { if (dead) return; if (!v) open(); next(); }, 120);
+      },
+      stop() { want = -1; clearTimeout(wait); },
+      close
+    };
+  })();
+
   // ---- controls
   const toggle = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
   video.volume = opt.volume ?? 1;
@@ -242,10 +319,12 @@ function ownPlayer(stage, stream, opt) {
   bar.addEventListener('mousemove', (e) => {
     const r = bar.getBoundingClientRect(), k = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     hint.hidden = !dur();
-    hint.textContent = clock(k * dur());
-    hint.style.left = k * 100 + '%';
+    hint.lastChild.textContent = clock(k * dur());
+    hintAt = k * r.width;
+    placeHint();
+    if (dur()) preview.at(k * dur());
   });
-  bar.addEventListener('mouseleave', () => { hint.hidden = true; });
+  bar.addEventListener('mouseleave', () => { hint.hidden = true; preview.stop(); });
   vol.addEventListener('input', () => { video.muted = false; video.volume = Number(vol.value); });
   vol.addEventListener('change', () => { saveVolume(); vol.blur(); });
 
@@ -296,6 +375,7 @@ function ownPlayer(stage, stream, opt) {
     dead = true;
     clearTimeout(retry); clearTimeout(idle); clearTimeout(clicks); clearTimeout(volTimer);
     for (const t of video.querySelectorAll('track')) URL.revokeObjectURL(t.src);
+    preview.close();
     hls?.destroy();
     video.removeAttribute('src');
     video.load();
