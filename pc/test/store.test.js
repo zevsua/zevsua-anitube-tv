@@ -139,3 +139,22 @@ test('статистика', () => {
   assert.equal(s.week.ms, 2 * 1440000 + 600000); assert.equal(s.days.length, 30); assert.equal(s.days[29].episodes, 1); assert.equal(s.days[23].episodes, 1);
   assert.equal(s.months[11].episodes, 3); assert.equal(s.months.reduce((q, m) => q + m.episodes, 0), 4);
 });
+
+test('нові серії', () => {
+  const s = new Store(path.join(dir, 'fresh.json')), now = Date.now(), H = 3600e3, e = (n, x = 'u') => Array.from({ length: n }, (_, i) => ({ s: String(i + 1), h: [x + i] }));
+  s.setList(a(1), 3); s.setList(a(2), 3); s.setList(a(3), 2);
+  assert.deepEqual(s.freshDue(now), [1, 2]); // only what is being watched
+  assert.deepEqual(s.freshCheck(1, 'A', e(5), now), []); // the first look is not news
+  assert.deepEqual(s.freshDue(now + 60e3), [2]);
+  assert.deepEqual(s.freshCheck(1, 'A', e(7), now + H).map((x) => x.s), ['6', '7']);
+  assert.deepEqual(s.freshCheck(1, 'A', e(7), now + 2 * H), []); // told once
+  assert.deepEqual(s.freshCheck(1, 'A', e(4), now + 3 * H), []); assert.deepEqual(s.freshCheck(1, 'A', e(7), now + 4 * H), []); // the site was half-loaded
+  assert.equal(s.view().fresh[1].eps.length, 2);
+  assert.deepEqual(s.freshDue(now + 5 * H), [1, 2]); assert.deepEqual(s.freshDue(now + 40 * 24 * H, false).includes(1), true);
+  s.freshCheck(1, 'A', e(7), now + 40 * 24 * H); assert.ok(!s.freshDue(now + 40 * 24 * H + 2 * H).includes(1)); assert.ok(s.freshDue(now + 40 * 24 * H + 13 * H).includes(1)); // long silent: rarely
+  assert.deepEqual(s.freshCheck(1, 'B', e(3, 'w'), now + 6 * H), []); assert.equal(s.view().fresh[1].eps.length, 0); // another dub
+  // a gap is filled later; the same episode in one more player is not news
+  s.freshCheck(2, 'A', [e(5)[0], e(5)[4]], now); assert.deepEqual(s.freshCheck(2, 'A', [e(5)[0], e(5)[2], e(5)[4]], now + H).map((x) => x.s), ['3']);
+  assert.deepEqual(s.freshCheck(2, 'A', [e(5)[0], { s: '3', h: ['u2', 'moon3'] }, e(5)[4]], now + 2 * H), []); assert.deepEqual(s.data.fresh[2].eps, [{ s: '3', h: ['u2', 'moon3'] }]);
+  s.setList(a(1), 4); s.freshDue(now); assert.equal(s.data.fresh[1], undefined);
+});

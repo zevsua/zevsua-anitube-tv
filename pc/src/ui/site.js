@@ -72,6 +72,17 @@ const Site = (() => {
     return out.length > 1 ? out : [];
   }
 
+  /** "Схоже аніме" */
+  function similar(doc) {
+    const out = new Map();
+    for (const x of doc.querySelectorAll('li .sl_bg')) {
+      const a = x.querySelector('.text_content a') || x.querySelector('a[href*=".html"]');
+      const url = abs(a?.getAttribute('href') || ''), id = animeId(url), title = text(a) || text(x.querySelector('.text_content'));
+      if (id && title) out.set(id, { id, title, url, poster: image(x) });
+    }
+    return [...out.values()];
+  }
+
   // the numbers of genres in the filter of the site (/pidbirka/)
   const GENRES = [[70, 'Антиутопія'], [73, 'Бойове мистецтво'], [52, 'Бойовик'], [10, 'Буденність'], [72, 'Війна'], [14, 'Готика'], [77, 'Деменція'], [19, 'Детектив'], [75, 'Джьосей'], [71, 'Для дітей'], [16, 'Драма'], [65, 'Еротика'], [15, 'Еччі'], [4, 'Жахи'], [29, 'Зомбі'], [81, 'Ісекай'], [60, 'Історія'], [62, 'Казка'], [61, 'Кіберпанк'], [58, 'Кодомо'], [5, 'Комедія'], [57, 'Махо-шьоджьо'], [9, 'Меха'], [20, 'Містика'], [56, 'Музичний'], [68, 'Надприродне'], [47, 'Пародія'], [45, 'Постапокаліптика'], [3, 'Пригоди'], [69, 'Психологія'], [11, 'Романтика'], [76, 'Сейнен'], [12, 'Спорт'], [21, 'Триллер'], [41, 'Фантастика'], [6, 'Фентезі'], [22, 'Школа'], [49, 'Шьоджьо'], [55, 'Шьоджьо-аї'], [7, 'Шьонен'], [59, 'Шьонен-аї']];
 
@@ -134,6 +145,7 @@ const Site = (() => {
       sources: [],
       series: series(doc, url)
     };
+    d.similar = similar(doc).filter((x) => x.id !== id && !d.series.some((s) => s.id === x.id));
     if (html.includes('playlists-ajax')) {
       const hash = (/dle_login_hash\s*=\s*'([^']+)'/.exec(html) || [])[1] || '';
       const j = JSON.parse(await page(`/engine/ajax/playlists.php?news_id=${id}&xfield=playlist&user_hash=${encodeURIComponent(hash)}`, null, true));

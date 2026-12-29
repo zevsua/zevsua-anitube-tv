@@ -20,6 +20,7 @@ class Store {
     this.serverOld = false;
     this.data = {
       progress: {}, history: {}, source: {}, list: {}, opening: {}, settings: {},
+      fresh: {}, // episodes that appeared since the last look, see freshCheck()
       sync: { url: '', id: '', rev: 0, last: 0, pending: {} },
       // account of anitube.in.ua: what is still to be told to the site, and which lists were already brought from it
       site: { name: '', last: 0, brought: [], pending: {} }
@@ -87,10 +88,10 @@ class Store {
 
   /** for the window: what it needs to draw */
   view() {
-    const { progress, source, list, opening, settings, sync, site } = this.data;
+    const { progress, source, list, opening, settings, fresh, sync, site } = this.data;
     const history = Object.values(this.data.history).sort((a, b) => b.t - a.t).slice(0, 60);
     return {
-      progress, source, list, opening, settings, history,
+      progress, source, list, opening, settings, fresh, history,
       sync: { url: sync.url, last: sync.last, error: this.error || '', old: this.serverOld, waiting: Object.keys(sync.pending).length },
       site: { name: site.name, last: site.last, waiting: Object.keys(site.pending).length }
     };
@@ -257,6 +258,37 @@ class Store {
 }
 
 Object.assign(Store.prototype, {
+  // ---- new episodes of what is being watched
+  /**
+   * src: which dub was looked at, eps: its episodes in all players [{s: number, h: [hashes]}]. Returns the ones that were not there before.
+   * By numbers, not by count: the site has gaps and fills them later.
+   * The first look and another dub only set the starting point.
+   */
+  freshCheck(id, src, eps, now = Date.now()) {
+    const f = this.data.fresh[id];
+    this.save();
+    if (!f || f.src !== src) { this.data.fresh[id] = { src, known: eps.map((e) => e.s), eps: [], t: now, chg: now }; return []; }
+    f.t = now;
+    const added = eps.filter((e) => !f.known.includes(e.s));
+    // an episode marked as new may appear in one more player
+    for (const e of f.eps) e.h = eps.find((x) => x.s === e.s)?.h || e.h;
+    if (!added.length) return [];
+    f.known.push(...added.map((e) => e.s)); // what disappears from the site for a while stays known
+    f.chg = now;
+    f.eps = f.eps.concat(added).slice(-50);
+    return added;
+  },
+  freshClear(id) { if (this.data.fresh[id]) { this.data.fresh[id].eps = []; this.save(); } },
+  /** ids that are worth a look now: often while episodes keep coming, rarely when nothing has changed for long */
+  freshDue(now = Date.now(), all = false) {
+    const { list, fresh } = this.data;
+    for (const id of Object.keys(fresh)) if (list[id]?.status !== 3) { delete fresh[id]; this.save(); }
+    return Object.values(list).filter((x) => x.status === 3 && x.url).filter((x) => {
+      const f = fresh[x.id];
+      return all || !f || now - f.t > (now - f.chg < 30 * 864e5 ? 55 * 60e3 : 12 * 3600e3);
+    }).map((x) => x.id);
+  },
+
   // ---- account of the site
   toSite(v) {
     if (!this.data.site.name) return;

@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, screen, session, shell, webContents } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Store, discover } = require('./store');
@@ -21,6 +21,10 @@ let store = null;
 let guest = null;
 let closeFlushed = false;
 let flushTimer = null;
+let tray = null;
+let quitting = false;
+let startHidden = process.argv.includes('--hidden'); // started together with Windows
+if (process.platform === 'win32') app.setAppUserModelId('ua.zevs.anitubepc'); // otherwise Windows does not show notifications
 
 const send = (ch, v) => { if (win && !win.isDestroyed()) win.webContents.send(ch, v); };
 
@@ -125,6 +129,41 @@ function finishClose() {
   if (win && !win.isDestroyed()) win.close();
 }
 
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  startHidden = false;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible() && store.data.settings.window?.max) win.maximize();
+  win.show();
+  win.focus();
+}
+
+/** the icon near the clock: only if the owner turned the watching for new episodes on */
+function setTray() {
+  const on = !!store.data.settings.background;
+  if (!on) { tray?.destroy(); tray = null; return; }
+  if (tray) return;
+  tray = new Tray(path.join(__dirname, 'tray.png'));
+  tray.setToolTip('AniTube');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Відкрити', click: showWindow },
+    { label: 'Перевірити нові серії', click: () => send('check', true) },
+    { type: 'separator' },
+    { label: 'Вийти', click: () => app.quit() }
+  ]));
+  tray.on('click', showWindow);
+}
+
+const shown = new Set(); // a notification that is not kept anywhere loses its click
+function notify(title, body, click) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body });
+  shown.add(n);
+  if (shown.size > 20) shown.delete(shown.values().next().value);
+  n.on('click', () => { shown.delete(n); click(); });
+  n.show();
+}
+
 function createWindow() {
   const saved = store.data.settings.window || {};
   const opts = {
@@ -135,13 +174,25 @@ function createWindow() {
   if (isVisibleBounds(saved)) { opts.x = saved.x; opts.y = saved.y; }
   win = new BrowserWindow(opts);
   win.removeMenu();
-  if (saved.max) win.maximize();
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (!startHidden) showWindow(); });
   win.on('enter-full-screen', () => send('fullscreen', true));
   win.on('leave-full-screen', () => send('fullscreen', false));
   win.on('focus', () => store.sync());
+  win.on('session-end', () => { try { store.saveNow(); } catch (_) {} });
   win.on('close', (e) => {
     saveWindowBounds();
+    if (tray && !quitting) {
+      // stays near the clock and keeps looking for new episodes
+      e.preventDefault();
+      send('hide', true);
+      if (win.isFullScreen()) win.setFullScreen(false);
+      win.hide();
+      if (!store.data.settings.trayTold) {
+        store.setSetting('trayTold', true);
+        notify('AniTube працює у фоні', 'Програма біля годинника. Щоб закрити її зовсім: права кнопка на значку, «Вийти».', () => showWindow());
+      }
+      return;
+    }
     // Ask renderer to flush active video progress before closing
     if (!closeFlushed && win && !win.isDestroyed()) {
       e.preventDefault();
@@ -300,13 +351,35 @@ app.whenReady().then(() => {
   handle('sitePending', () => store.sitePending());
   handle('siteSent', (id, status) => { store.siteSent(num(id), num(status)); });
 
+  handle('freshDue', (all) => store.freshDue(Date.now(), !!all));
+  handle('freshCheck', (id, src, eps) => (Array.isArray(eps) ? store.freshCheck(num(id), String(src), eps.map((e) => ({ s: String(e.s), h: [].concat(e.h).map(String) }))) : []));
+  handle('freshClear', (id) => { store.freshClear(num(id)); });
+  /** news: [{id, title, eps: [number]}] */
+  handle('notify', (news) => {
+    if (store.data.settings.notify === false || !Array.isArray(news)) return;
+    const what = ({ eps }) => {
+      if (eps.length === 1) return /^\d/.test(eps[0]) ? eps[0] + ' серія' : eps[0];
+      const row = eps.every((s, i) => i === 0 || Number(s) === Number(eps[i - 1]) + 1);
+      return (row ? `${eps[0]}–${eps[eps.length - 1]}` : eps.slice(0, 5).join(', ')) + ' серії';
+    };
+    const open = (id) => () => { showWindow(); send('open', id); };
+    if (news.length > 3) return notify('Нові серії', news.map((x) => x.title).join(', '), open(0));
+    for (const x of news) notify('Нова серія', `${x.title}: ${what(x)}`, open(num(x.id)));
+  });
+
   handle('version', () => app.getVersion());
   handle('checkUpdate', () => updates.check());
   handle('update', () => updates.install());
   handle('updateState', () => updates.state());
 
   handle('setting', (k, v) => {
-    const allowed = ['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate'];
+    if (k === 'background') {
+      store.setSetting(k, !!v);
+      setTray();
+      if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] });
+      return;
+    }
+    const allowed = ['notify', 'skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate'];
     if (!allowed.includes(k)) return;
     if (k === 'rate') v = clamp(v, 0.25, 3, 1);
     else if (k === 'skip') v = Math.round(clamp(v, 10, 300, 85));
@@ -363,9 +436,12 @@ app.whenReady().then(() => {
   updates.start((state) => send('update', state));
   store.sync();
   setInterval(() => store.sync(), 30000);
+  setTray();
+  setInterval(() => send('check'), 15 * 60e3);
 });
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', showWindow);
+app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', async () => {
   // the last minutes of the episode must reach the projector
   if (store) {
