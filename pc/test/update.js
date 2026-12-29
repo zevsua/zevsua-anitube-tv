@@ -1,9 +1,9 @@
 // Runs on Windows in GitHub Actions: the installed program must update itself with its own button.
-// node test/update.js <folder with the newer build> <newer version>
+// node test/update.js <folder with the newer build> <newer version> [where it is installed]
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), { spawn, execFileSync } = require('child_process');
-const [dir, version] = process.argv.slice(2);
-const home = path.join(process.env.LOCALAPPDATA, 'Programs', 'anitube-pc');
+const [dir, version, place] = process.argv.slice(2);
+const home = place || path.join(process.env.LOCALAPPDATA, 'Programs', 'anitube-pc');
 const exe = path.join(home, 'AniTube.exe');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const installed = () => { try { return execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item '${exe}').VersionInfo.ProductVersion`]).toString().trim(); } catch (_) { return ''; } };

@@ -234,3 +234,11 @@ button.wt { background: none; text-align: left; padding: 4px 0; } button.wt:hove
 #peek img, #peek > i { width: 200px; aspect-ratio: 2/3; object-fit: cover; border-radius: 9px; flex: none; background: var(--card); }
 #peek div { display: flex; flex-direction: column; gap: 7px; } #peek b { font-size: 18px; line-height: 1.25; } #peek .gold { color: #ffc873; } #peek .facts { color: var(--dim); font-size: 13.5px; }
 #peek p { margin: 0; font-size: 14px; color: #cfd4df; display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* settings: the head and the bottom stay, the middle scrolls */
+#dialog { padding: 0; overflow: hidden; } #dialog[open] { display: flex; flex-direction: column; }
+.dhead { display: flex; align-items: center; gap: 12px; padding: 14px 20px 12px 14px; border-bottom: 1px solid var(--line); flex: none; } .dhead h1 { font-size: 20px; }
+.cross { background: none; font-size: 26px; line-height: 1; width: 40px; height: 40px; padding: 0 0 3px; }
+.dbody { padding: 18px 24px 22px; overflow-y: auto; flex: 1; }
+#dialog .end { margin: 0; padding: 12px 24px; border-top: 1px solid var(--line); flex: none; }
+#ask { width: min(430px, 90vw); } #ask .btns { display: flex; flex-wrap: wrap; gap: 8px; }

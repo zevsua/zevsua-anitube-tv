@@ -138,9 +138,9 @@ function showWindow() {
   win.focus();
 }
 
-/** the icon near the clock: only if the owner turned the watching for new episodes on */
+/** The icon near the clock. While it is there, the cross of the window only puts the program away. */
 function setTray() {
-  const on = !!store.data.settings.background;
+  const on = store.data.settings.tray !== false;
   if (!on) { tray?.destroy(); tray = null; return; }
   if (tray) return;
   tray = new Tray(path.join(__dirname, 'tray.png'));
@@ -189,7 +189,7 @@ function createWindow() {
       win.hide();
       if (!store.data.settings.trayTold) {
         store.setSetting('trayTold', true);
-        notify('AniTube працює у фоні', 'Програма біля годинника. Щоб закрити її зовсім: права кнопка на значку, «Вийти».', () => showWindow());
+        notify('AniTube згорнуто', 'Програма біля годинника. Щоб закрити її зовсім: права кнопка на значку, «Вийти».', () => showWindow());
       }
       return;
     }
@@ -384,9 +384,9 @@ app.whenReady().then(() => {
   handle('updateState', () => updates.state());
 
   handle('setting', (k, v) => {
+    if (k === 'tray') { store.setSetting(k, !!v); setTray(); return; }
     if (k === 'background') {
       store.setSetting(k, !!v);
-      setTray();
       if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] });
       return;
     }
@@ -443,11 +443,12 @@ app.whenReady().then(() => {
   handle('fullscreen', (on) => win.setFullScreen(on === undefined ? !win.isFullScreen() : !!on));
   handle('flushed', () => { finishClose(); });
 
+  setTray();
+  if (!tray) startHidden = false; // without the icon there would be no way to open it
   createWindow();
   updates.start((state) => send('update', state));
   store.sync();
   setInterval(() => store.sync(), 30000);
-  setTray();
   setInterval(() => send('check'), 15 * 60e3);
 });
 

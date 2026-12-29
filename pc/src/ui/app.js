@@ -738,6 +738,39 @@ async function playerKey(key) {
 // ---------------------------------------------------------------- settings
 
 let settingsToken = 0;
+let draft = {}; // what was changed in the settings and is not saved yet
+const wanted = (k, d) => (draft[k] === undefined ? setting(k, d) : draft[k]);
+function change(k, v, d) {
+  if (v === setting(k, d)) delete draft[k]; else draft[k] = v;
+  const b = $('#done');
+  if (b) { b.textContent = Object.keys(draft).length ? 'Зберегти' : 'Готово'; b.classList.toggle('main', Object.keys(draft).length > 0); }
+}
+function saveSettings() {
+  const n = Object.keys(draft).length;
+  for (const [k, v] of Object.entries(draft)) { S.settings[k] = v; api.setting(k, v); }
+  draft = {};
+  $('#dialog').close();
+  if (n) toast('Збережено');
+}
+/** the cross, Esc and a click outside: closes at once if nothing was changed, otherwise asks */
+function leaveSettings() {
+  document.activeElement?.blur(); // a number that is still being typed counts too
+  if (!Object.keys(draft).length) return $('#dialog').close();
+  const q = $('#ask');
+  const button = (t, f, extra = {}) => el('button', { onclick: () => { q.close(); f(); }, ...extra }, t);
+  q.replaceChildren(el('h2', {}, 'Зберегти зміни?'), el('p', {}, 'У налаштуваннях є незбережені зміни.'),
+    el('div', { class: 'btns' }, button('Зберегти', saveSettings, { class: 'main' }), button('Не зберігати', () => { draft = {}; $('#dialog').close(); }), button('Повернутися', () => {})));
+  q.showModal();
+}
+for (const [id, leave] of [['#dialog', leaveSettings], ['#ask', () => $('#ask').close()]]) {
+  const d = $(id);
+  let from = null; // text that is being selected may end outside, that is not a click outside
+  const outside = (e) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+  d.addEventListener('mousedown', (e) => { from = outside(e); });
+  d.addEventListener('click', (e) => { if (from && outside(e)) leave(); from = null; });
+  d.addEventListener('cancel', (e) => { e.preventDefault(); leave(); });
+}
+
 function settings() {
   const myToken = ++settingsToken;
   const d = $('#dialog');
@@ -763,12 +796,17 @@ function settings() {
     drawNav();
     toast(S.sync.error ? S.sync.error : 'Синхронізовано');
   };
-  const number = (k, def, min, max, label) => el('label', { class: 'row' }, label, el('input', {
-    type: 'number', min, max, value: setting(k, def),
-    onchange: (e) => { const v = Math.min(max, Math.max(min, Number(e.target.value) || def)); e.target.value = v; S.settings[k] = v; api.setting(k, v); }
-  }));
+  const number = (k, def, min, max, label) => {
+    const good = (x) => Math.min(max, Math.max(min, Math.round(Number(x)) || def));
+    return el('label', { class: 'row' }, label, el('input', {
+      type: 'number', min, max, value: wanted(k, def),
+      oninput: (e) => change(k, good(e.target.value), def), onchange: (e) => { e.target.value = good(e.target.value); }
+    }));
+  };
+  const check = (k, def, ...label) => el('label', { class: 'row' }, ...label, el('input', { type: 'checkbox', checked: wanted(k, def), onchange: (e) => change(k, e.target.checked, def) }));
   const backupMsg = el('p', { class: 'muted', style: 'margin:0' });
-  d.replaceChildren(
+  const scroll = d.open ? $('.dbody', d)?.scrollTop || 0 : 0;
+  d.replaceChildren(el('div', { class: 'dhead' }, el('button', { class: 'cross', title: 'Закрити (Esc)', 'aria-label': 'Закрити', onclick: leaveSettings }, '×'), el('h1', {}, 'Налаштування')), el('div', { class: 'dbody' },
     ...accountBlock(myToken),
     el('h2', { style: 'margin-top:22px' }, 'Синхронізація з проектором'), state,
     s.url && s.old ? el('p', { class: 'warn' }, 'На сервері стара версія. Позначки опенінгів і кнопка «На проектор» запрацюють, коли його оновиш.') : '',
@@ -786,12 +824,14 @@ function settings() {
         s.url ? el('button', { onclick: syncNow }, 'Синхронізувати') : null),
       s.url ? el('button', { onclick: () => connect('') }, 'Вимкнути') : null),
     el('h2', { style: 'margin-top:22px' }, 'Перегляд'),
-    el('label', { class: 'row' }, 'Вмикати наступну серію самостійно', el('input', { type: 'checkbox', checked: setting('autoNext', true), onchange: (e) => { S.settings.autoNext = e.target.checked; api.setting('autoNext', e.target.checked); } })),
-    el('label', { class: 'row' }, 'Власний плеєр без реклами для Ashdi', el('input', { type: 'checkbox', checked: setting('own', true), onchange: (e) => { S.settings.own = e.target.checked; api.setting('own', e.target.checked); } })),
+    check('autoNext', true, 'Вмикати наступну серію самостійно'),
+    check('own', true, 'Власний плеєр без реклами для Ashdi'),
     number('skip', 85, 10, 300, 'Довжина опенінгу, с'), number('step', 10, 1, 120, 'Крок перемотки, с'),
     el('h2', { style: 'margin-top:22px' }, 'Нові серії'),
-    el('label', { class: 'row' }, 'Сповіщати про нові серії з «Переглядаю»', el('input', { type: 'checkbox', checked: setting('notify', true), onchange: (e) => { S.settings.notify = e.target.checked; api.setting('notify', e.target.checked); } })),
-    el('label', { class: 'row' }, el('span', { style: 'flex:1' }, 'Стежити у фоні', el('small', { class: 'muted', style: 'display:block' }, 'Після закриття програма лишається біля годинника й запускається разом із Windows')), el('input', { type: 'checkbox', checked: setting('background', false), onchange: (e) => { S.settings.background = e.target.checked; api.setting('background', e.target.checked); } })),
+    check('notify', true, 'Сповіщати про нові серії з «Переглядаю»'),
+    el('h2', { style: 'margin-top:22px' }, 'Програма'),
+    check('tray', true, el('span', { style: 'flex:1' }, 'Хрестик згортає, а не закриває', el('small', { class: 'muted', style: 'display:block' }, 'Програма лишається біля годинника й далі стежить за новими серіями. Закрити зовсім: права кнопка на значку, «Вийти»'))),
+    check('background', false, el('span', { style: 'flex:1' }, 'Запускати разом із Windows', el('small', { class: 'muted', style: 'display:block' }, 'Одразу згорнутою, без вікна'))),
     el('h2', { style: 'margin-top:22px' }, 'Резервна копія'),
     el('div', { class: 'row' },
       el('div', { class: 'btns' },
@@ -829,16 +869,18 @@ function settings() {
       el('span', {}, el('kbd', {}, 'O'), ' Початок / кінець опенінгу'),
       el('span', {}, el('kbd', {}, 'N / P'), ' Наст. / попер. серія'),
       el('span', {}, el('kbd', {}, '< / >'), ' Швидкість'),
-      el('span', {}, el('kbd', {}, 'F'), ' На весь екран')),
+      el('span', {}, el('kbd', {}, 'F'), ' На весь екран'))),
     el('div', { class: 'end' }, el('span', { class: 'ver' }, `AniTube PC ${APP_VERSION}`,
       el('button', { class: 'link', onclick: async (e) => {
         const b = e.currentTarget;
         b.textContent = 'Перевіряю…';
         const r = await api.checkUpdate();
         b.textContent = r.error || (r.version ? `Є версія ${r.version}, кнопка зліва внизу` : 'Це найновіша версія');
-      } }, 'Перевірити оновлення')), el('button', { onclick: () => d.close() }, 'Готово')));
-  d.onclose = () => { settingsToken++; };
+      } }, 'Перевірити оновлення')), el('button', { id: 'done', onclick: saveSettings }, 'Готово')));
+  change('autoNext', wanted('autoNext', true), true); // the button may already have to say "save"
+  d.onclose = () => { settingsToken++; draft = {}; };
   if (!d.open) d.showModal();
+  $('.dbody', d).scrollTop = scroll;
 }
 
 // ---------------------------------------------------------------- account of the site
@@ -1089,7 +1131,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { b[(i + (e.key === 'ArrowDown' ? 1 : b.length - 1)) % b.length].focus(); e.preventDefault(); }
     return;
   }
-  if ($('#dialog').open) return;
+  if ($('#dialog').open) return; // Esc comes there as "cancel"
   if (P) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.('select')) return;
     if (e.key === 'Tab' || e.key === 'Enter') return;
