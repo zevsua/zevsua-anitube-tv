@@ -75,7 +75,7 @@ function draw() {
   if (here.scroll) requestAnimationFrame(() => { view.scrollTop = here.scroll; });
 }
 
-const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['pick', 'Що подивитися'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився'], ['stats', 'Статистика']];
+const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['pick', 'Що подивитися'], ['wheel', 'Колесо'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився'], ['stats', 'Статистика']];
 function drawNav() {
   const count = (st) => Object.values(S.list).filter((x) => x.status === st).length;
   const fresh = Object.keys(S.fresh).reduce((n, id) => n + freshOf(id).length, 0);
@@ -115,6 +115,8 @@ function cardMenu(e, a, opt) {
   const items = [['Відкрити', () => go({ name: 'anime', a, play: opt.p })]];
   for (const s of STATUSES) if (st !== s) items.push([`Додати в «${LIST[s]}»`, () => setList(a, s)]);
   if (st) items.push([`Прибрати з «${LIST[st]}»`, () => setList(a, 0)]);
+  items.push(inWheel(a.id) ? ['Прибрати з колеса', () => { wheelRemove(a.id); toast('Прибрано з колеса'); }]
+    : ['Додати в колесо', () => { if (wheelAdd([{ id: a.id, title: a.title, url: a.url, poster: a.poster }])) toast('Додано в колесо'); }]);
   if (opt.history) items.push(['Прибрати з «Продовжити»', async () => { await api.unhistory(a.url); await reload(); draw(); }]);
   if (freshOf(a.id).length) items.push(['Прибрати позначку нових серій', async () => { await api.freshClear(a.id); await reload(); here.scroll = view.scrollTop; draw(); }]);
   openMenu(e.clientX, e.clientY, items);
@@ -238,6 +240,7 @@ const PAGES = {
   },
 
   pick: pickPage,
+  wheel: wheelPage,
   stats: statsPage,
   watch: (h) => listPage(h, WATCH),
   will: (h) => listPage(h, WILL),

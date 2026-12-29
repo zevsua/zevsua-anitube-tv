@@ -158,3 +158,16 @@ test('нові серії', () => {
   assert.deepEqual(s.freshCheck(2, 'A', [e(5)[0], { s: '3', h: ['u2', 'moon3'] }, e(5)[4]], now + 2 * H), []); assert.deepEqual(s.data.fresh[2].eps, [{ s: '3', h: ['u2', 'moon3'] }]);
   s.setList(a(1), 4); s.freshDue(now); assert.equal(s.data.fresh[1], undefined);
 });
+
+test('колесо', () => {
+  const W = require('../src/ui/wheel'), items = [{ id: 1, points: 1 }, { id: 2, points: 3 }, { id: 3, points: 6 }];
+  const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} ${b}`);
+  W.sectors(items, true, false).forEach((s, i) => near(s.part, [0.1, 0.3, 0.6][i]));
+  W.sectors(items, false, false).forEach((s) => near(s.part, 1 / 3));
+  for (const pts of [true, false]) near(W.sectors(items, pts, true).reduce((s, x) => s + x.part, 0), 1);
+  assert.deepEqual([0, 0.0999, 0.1001, 0.3999, 0.41, 0.99999].map((x) => W.pick(W.sectors(items, true, false), x).x.id), [1, 1, 2, 2, 3, 3]);
+  // played to the end many times: the chance to survive is the one that is shown
+  const wins = { 1: 0, 2: 0, 3: 0 }, N = 200000;
+  for (let i = 0; i < N; i++) { let left = items; while (left.length > 1) { const x = W.pick(W.sectors(left, true, true), W.random()).x; left = left.filter((y) => y !== x); } wins[left[0].id]++; }
+  for (const x of items) near(wins[x.id] / N, W.chances(items, true).get(x.id), 0.006);
+});

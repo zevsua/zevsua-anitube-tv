@@ -367,6 +367,17 @@ app.whenReady().then(() => {
     for (const x of news) notify('Нова серія', `${x.title}: ${what(x)}`, open(num(x.id)));
   });
 
+  handle('wheel', (w) => {
+    if (!Array.isArray(w?.items)) return;
+    store.setSetting('wheel', {
+      items: w.items.slice(0, 100).map((x) => ({
+        id: num(x.id), title: String(x.title).slice(0, 300), url: String(x.url || ''), poster: String(x.poster || ''),
+        points: Math.round(clamp(x.points, 1, 100000, 1)), c: Math.round(clamp(x.c, 0, 7, 0)), out: Math.round(clamp(x.out, 0, 1000, 0))
+      })),
+      points: !!w.points, mode: w.mode === 'once' ? 'once' : 'out', sec: clamp(w.sec, 1, 60, 6), auto: !!w.auto
+    });
+  });
+
   handle('version', () => app.getVersion());
   handle('checkUpdate', () => updates.check());
   handle('update', () => updates.install());
