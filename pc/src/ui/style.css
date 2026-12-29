@@ -242,3 +242,12 @@ button.wt { background: none; text-align: left; padding: 4px 0; } button.wt:hove
 .dbody { padding: 18px 24px 22px; overflow-y: auto; flex: 1; }
 #dialog .end { margin: 0; padding: 12px 24px; border-top: 1px solid var(--line); flex: none; }
 #ask { width: min(430px, 90vw); } #ask .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* friends */
+#nav { overflow-y: auto; } #nav button { flex: none; }
+.frs { position: absolute; right: 7px; bottom: 11px; display: flex; gap: 3px; }
+.frs i { width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center; font: 650 13px "Segoe UI", sans-serif; color: #fff; background: #2b5fa8; border: 2px solid rgba(12, 13, 18, .9); }
+.frs i.s3 { background: #b26a00; } .frs i.s4 { background: #2c7a3d; }
+.gold { color: #ffc873; margin: 0; }
+.fadd { display: flex; gap: 8px; } .fadd input { width: 230px; background: var(--card); border: 1px solid transparent; border-radius: 8px; padding: 7px 12px; } .fadd input:focus { border-color: var(--accent); outline: none; }
+.ftabs { margin: 0 0 18px; } .ftabs button { font-size: 15px; }

@@ -222,6 +222,10 @@ function wheelPage(h) {
       el('label', { class: 'check' }, 'Обертання', el('select', { disabled: busy, onchange: (e) => set({ sec: Number(e.target.value) }) }, [3, 6, 10, 20].map((x) => el('option', { value: x, selected: x === w.sec }, `${x} с`)))),
       el('div', { class: 'chips' },
         planned.length ? el('button', { disabled: busy, onclick: () => { const k = wheelAdd(planned); toast(`Додано: ${k}`); now = null; rows(); controls(); paint(); } }, `Додати все із «Заплановано», ${planned.length}`) : null,
+        Object.keys(F).map((name) => {
+          const both = friendBoth(name).filter((x) => !inWheel(x.id));
+          return both.length ? el('button', { disabled: busy, title: 'Те, що є в «Заплановано» і в тебе, і в друга', onclick: () => { toast(`Додано: ${wheelAdd(both)}`); now = null; rows(); controls(); paint(); } }, `Спільне з ${name}, ${both.length}`) : null;
+        }),
         begun ? el('button', { disabled: busy, onclick: () => { back0(); controls(); } }, 'Повернути всіх') : null,
         w.items.length ? el('button', { disabled: busy, onclick: () => { w.items = []; set({}); } }, 'Очистити') : null));
     rows();

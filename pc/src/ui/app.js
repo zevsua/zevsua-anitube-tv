@@ -76,7 +76,7 @@ function draw() {
   if (here.scroll) requestAnimationFrame(() => { view.scrollTop = here.scroll; });
 }
 
-const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['pick', 'Що подивитися'], ['wheel', 'Колесо'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився'], ['stats', 'Статистика']];
+const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['pick', 'Що подивитися'], ['wheel', 'Колесо'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився'], ['friends', 'Друзі'], ['stats', 'Статистика']];
 function drawNav() {
   const count = (st) => Object.values(S.list).filter((x) => x.status === st).length;
   const fresh = Object.keys(S.fresh).reduce((n, id) => n + freshOf(id).length, 0);
@@ -106,6 +106,7 @@ function card(a, opt = {}) {
     st && !opt.plain ? el('span', { class: 'tag' }, LIST[st]) : null,
     a.rating ? el('span', { class: 'tag r' }, a.rating.toFixed(1).replace('.', ',')) : null,
     fresh ? el('span', { class: 'tag new' }, `+${series(fresh)}`) : null,
+    friendMarks(a.id, opt.friend),
     p && p.dur ? el('span', { class: 'pbar' }, el('i', { style: `width:${Math.min(100, p.pos / p.dur * 100)}%` })) : null),
   el('span', { class: 'name' }, a.title),
   opt.sub ? el('span', { class: 'sub' }, opt.sub) : null);
@@ -145,6 +146,7 @@ function showPeek(node, a) {
       el('b', {}, a.title),
       b?.rating || st ? el('span', { class: 'gold' }, [b?.rating ? '★ ' + b.rating.toFixed(1).replace('.', ',') : '', LIST[st]].filter(Boolean).join(' · ')) : null,
       facts ? el('span', { class: 'facts' }, facts) : null,
+      friendText(a.id) ? el('span', { class: 'gold' }, friendText(a.id)) : null,
       el('p', {}, wait ? 'Завантажую…' : b?.description || 'Опису на сайті немає.')));
     box.hidden = false;
     // beside the list, so that it does not cover the other names; if there is no room, over or under the line
@@ -279,6 +281,7 @@ const PAGES = {
 
   pick: pickPage,
   wheel: wheelPage,
+  friends: friendsPage,
   stats: statsPage,
   watch: (h) => listPage(h, WATCH),
   will: (h) => listPage(h, WILL),
@@ -380,6 +383,7 @@ async function animePage(h) {
         }, (isSeen(x.h) ? '✓ ' : '') + s, isStarted(x.h) ? el('span', { class: 'pbar' }, el('i', { style: `width:${pr.pos / pr.dur * 100}%` })) : null);
       }))));
     }
+    if (friendText(item.id)) out.push(el('p', { class: 'gold' }, friendText(item.id)));
     if (d.description) out.push(el('p', { class: 'text' }, d.description));
     if (d.series.length) out.push(el('div', { class: 'block' }, el('h2', {}, `Усі частини, ${d.series.length}`), el('div', { class: 'parts' }, d.series.map((x) => el('button', {
       class: 'part', 'aria-current': x.cur ? 'true' : null, title: x.title,
@@ -738,6 +742,7 @@ async function playerKey(key) {
 // ---------------------------------------------------------------- settings
 
 let settingsToken = 0;
+const closeDefault = () => (S.settings.tray === false ? 'quit' : 'tray');
 let draft = {}; // what was changed in the settings and is not saved yet
 const wanted = (k, d) => (draft[k] === undefined ? setting(k, d) : draft[k]);
 function change(k, v, d) {
@@ -830,8 +835,11 @@ function settings() {
     el('h2', { style: 'margin-top:22px' }, 'Нові серії'),
     check('notify', true, 'Сповіщати про нові серії з «Переглядаю»'),
     el('h2', { style: 'margin-top:22px' }, 'Програма'),
-    check('tray', true, el('span', { style: 'flex:1' }, 'Хрестик згортає, а не закриває', el('small', { class: 'muted', style: 'display:block' }, 'Програма лишається біля годинника й далі стежить за новими серіями. Закрити зовсім: права кнопка на значку, «Вийти»'))),
+    el('label', { class: 'row' }, el('span', { style: 'flex:1' }, 'Хрестик вікна', el('small', { class: 'muted', style: 'display:block' }, 'Згорнута програма далі стежить за новими серіями')),
+      el('select', { id: 'onClose', onchange: (e) => change('onClose', e.target.value, closeDefault()) }, [['tray', 'Згортає до годинника'], ['taskbar', 'Згортає в панель задач'], ['quit', 'Закриває програму']]
+        .map(([k, t]) => el('option', { value: k, selected: wanted('onClose', closeDefault()) === k }, t)))),
     check('background', false, el('span', { style: 'flex:1' }, 'Запускати разом із Windows', el('small', { class: 'muted', style: 'display:block' }, 'Одразу згорнутою, без вікна'))),
+    el('div', { class: 'row' }, 'Закрити програму зовсім', el('button', { onclick: () => api.quit() }, 'Вийти з програми')),
     el('h2', { style: 'margin-top:22px' }, 'Резервна копія'),
     el('div', { class: 'row' },
       el('div', { class: 'btns' },
@@ -938,7 +946,7 @@ function accountBlock(token) {
     const state = el('p', { id: 'accState' }, accountText());
     return [title, state, el('div', { class: 'row' }, el('b', {}, S.site.name), el('div', { class: 'btns' },
       el('button', { onclick: async () => { state.textContent = 'Оновлюю списки…'; await siteSync(); } }, 'Оновити списки'),
-      el('button', { onclick: async () => { S = await api.logout(); siteError = ''; cache.clear(); drawNav(); if (still()) settings(); } }, 'Вийти')))];
+      el('button', { onclick: async () => { S = await api.logout(); siteError = ''; cache.clear(); drawNav(); if (still()) settings(); if (here.name === 'friends') draw(); } }, 'Вийти')))];
   }
   const state = el('p', { id: 'accState' }, 'Після входу «Переглядаю», «Заплановано» і «Подивився» будуть однакові тут і на сайті.');
   const name = el('input', { type: 'text', placeholder: 'Логін', 'aria-label': 'Логін', autocomplete: 'off', spellcheck: 'false' });
@@ -1194,5 +1202,8 @@ $('#searchForm').onsubmit = (e) => {
   draw();
   siteSync();
   setTimeout(() => checkFresh(), 15000);
+  loadFriends().then(() => { if (Object.keys(F).length && ['new', 'continue'].includes(here.name)) draw(); });
+  setTimeout(() => refreshFriends(), 40000);
+  setInterval(() => refreshFriends(), 20 * 60000);
   setInterval(() => siteSync(), 10 * 60000);
 })();

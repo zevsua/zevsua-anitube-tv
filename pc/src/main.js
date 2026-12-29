@@ -138,9 +138,15 @@ function showWindow() {
   win.focus();
 }
 
+/** what the cross of the window does: 'tray' near the clock, 'taskbar', or 'quit' */
+function onClose() {
+  const { onClose: v, tray: old } = store.data.settings;
+  return ['tray', 'taskbar', 'quit'].includes(v) ? v : old === false ? 'quit' : 'tray';
+}
+
 /** The icon near the clock. While it is there, the cross of the window only puts the program away. */
 function setTray() {
-  const on = store.data.settings.tray !== false;
+  const on = onClose() === 'tray';
   if (!on) { tray?.destroy(); tray = null; return; }
   if (tray) return;
   tray = new Tray(path.join(__dirname, 'tray.png'));
@@ -174,23 +180,21 @@ function createWindow() {
   if (isVisibleBounds(saved)) { opts.x = saved.x; opts.y = saved.y; }
   win = new BrowserWindow(opts);
   win.removeMenu();
-  win.once('ready-to-show', () => { if (!startHidden) showWindow(); });
+  win.once('ready-to-show', () => { if (!startHidden) showWindow(); else if (onClose() === 'taskbar') win.minimize(); });
   win.on('enter-full-screen', () => send('fullscreen', true));
   win.on('leave-full-screen', () => send('fullscreen', false));
-  win.on('focus', () => store.sync());
+  win.on('focus', () => { store.sync(); updates.again(); });
   win.on('session-end', () => { try { store.saveNow(); } catch (_) {} });
   win.on('close', (e) => {
     saveWindowBounds();
-    if (tray && !quitting) {
-      // stays near the clock and keeps looking for new episodes
+    const how = onClose();
+    // from the taskbar, "close the window" of a window that is already down means it
+    if (!quitting && (how === 'tray' || (how === 'taskbar' && !win.isMinimized()))) {
+      // stays and keeps looking for new episodes
       e.preventDefault();
       send('hide', true);
       if (win.isFullScreen()) win.setFullScreen(false);
-      win.hide();
-      if (!store.data.settings.trayTold) {
-        store.setSetting('trayTold', true);
-        notify('AniTube згорнуто', 'Програма біля годинника. Щоб закрити її зовсім: права кнопка на значку, «Вийти».', () => showWindow());
-      }
+      if (how === 'tray') win.hide(); else win.minimize();
       return;
     }
     // Ask renderer to flush active video progress before closing
@@ -378,13 +382,26 @@ app.whenReady().then(() => {
     });
   });
 
+  handle('quit', () => app.quit());
+
+  handle('friends', () => store.data.friends);
+  handle('friendRemove', (name) => { store.friendRemove(String(name)); });
+  handle('friendSave', (name, f) => {
+    if (!Array.isArray(f?.items)) return;
+    store.friendSave(String(name).slice(0, 80), {
+      t: num(f.t), ts: num(f.ts),
+      items: f.items.slice(0, 8000).filter((x) => num(x?.id) > 0 && [2, 3, 4].includes(x.status) && String(x.url).startsWith(BASE + '/'))
+        .map((x) => ({ id: num(x.id), title: String(x.title).slice(0, 300), url: String(x.url), poster: String(x.poster || ''), status: x.status }))
+    });
+  });
+
   handle('version', () => app.getVersion());
   handle('checkUpdate', () => updates.check());
   handle('update', () => updates.install());
   handle('updateState', () => updates.state());
 
   handle('setting', (k, v) => {
-    if (k === 'tray') { store.setSetting(k, !!v); setTray(); return; }
+    if (k === 'onClose') { store.setSetting(k, String(v)); setTray(); return; }
     if (k === 'background') {
       store.setSetting(k, !!v);
       if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] });
@@ -444,7 +461,7 @@ app.whenReady().then(() => {
   handle('flushed', () => { finishClose(); });
 
   setTray();
-  if (!tray) startHidden = false; // without the icon there would be no way to open it
+  if (onClose() === 'quit') startHidden = false; // there would be no way to open it
   createWindow();
   updates.start((state) => send('update', state));
   store.sync();
