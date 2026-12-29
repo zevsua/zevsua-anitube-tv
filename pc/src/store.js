@@ -17,7 +17,13 @@ class Store {
     this.fetch = fetchImpl;
     this.onChange = () => {};
     this.error = '';
-    this.data = { progress: {}, history: {}, source: {}, list: {}, settings: {}, sync: { url: '', id: '', rev: 0, last: 0, pending: {} } };
+    this.serverOld = false;
+    this.data = {
+      progress: {}, history: {}, source: {}, list: {}, opening: {}, settings: {},
+      sync: { url: '', id: '', rev: 0, last: 0, pending: {} },
+      // account of anitube.in.ua: what is still to be told to the site, and which lists were already brought from it
+      site: { name: '', last: 0, brought: [], pending: {} }
+    };
     try {
       const d = JSON.parse(fs.readFileSync(file, 'utf8'));
       for (const k of Object.keys(this.data)) if (d[k]) this.data[k] = { ...this.data[k], ...d[k] };
@@ -43,9 +49,10 @@ class Store {
   }
 
   // ---- changes made on this PC
-  setProgress(iframe, pos, dur, now = Date.now()) {
+  /** manual = marked by hand, not watched: does not count in the statistics */
+  setProgress(iframe, pos, dur, now = Date.now(), manual = false) {
     if (!(dur > 0)) return;
-    const v = { pos: Math.round(pos), dur: Math.round(dur) };
+    const v = { pos: Math.round(pos), dur: Math.round(dur), ...(manual ? { m: 1 } : {}) };
     this.data.progress[hash(iframe)] = { ...v, t: now };
     this.mark('p:' + hash(iframe), v, now);
   }
@@ -68,23 +75,38 @@ class Store {
     const v = { id: a.id, title: a.title, url: a.url, poster: a.poster || '', status, added: now };
     if (status) this.data.list[a.id] = v; else delete this.data.list[a.id];
     this.mark('l:' + a.id, v, now);
+    this.toSite(v);
+  }
+  /** when the opening of an anime begins and ends, in seconds; null = forget */
+  setOpening(id, o, now = Date.now()) {
+    if (!id) return;
+    if (o) this.data.opening[id] = { a: o.a, b: o.b, auto: o.auto !== false, t: now }; else delete this.data.opening[id];
+    this.mark('o:' + id, o ? { a: o.a, b: o.b, auto: o.auto !== false } : { gone: true }, now);
   }
   setSetting(k, v) { this.data.settings[k] = v; this.save(); }
 
   /** for the window: what it needs to draw */
   view() {
-    const { progress, source, list, settings, sync } = this.data;
+    const { progress, source, list, opening, settings, sync, site } = this.data;
     const history = Object.values(this.data.history).sort((a, b) => b.t - a.t).slice(0, 60);
-    return { progress, source, list, settings, history, sync: { url: sync.url, last: sync.last, error: this.error || '', waiting: Object.keys(sync.pending).length } };
+    return {
+      progress, source, list, opening, settings, history,
+      sync: { url: sync.url, last: sync.last, error: this.error || '', old: this.serverOld, waiting: Object.keys(sync.pending).length },
+      site: { name: site.name, last: site.last, waiting: Object.keys(site.pending).length }
+    };
   }
 
   exportSnapshot() {
-    const { progress, history, source, list, settings } = this.data;
-    return { app: 'anitube-pc', version: 1, exportedAt: Date.now(), progress, history, source, list, settings };
+    const { progress, history, source, list, opening, settings } = this.data;
+    return { app: 'anitube-pc', version: 1, exportedAt: Date.now(), progress, history, source, list, opening, settings };
   }
 
-  /** Merges an exported snapshot without overwriting newer local records. */
-  importSnapshot(raw) {
+  /**
+   * Merges an exported snapshot without overwriting newer local records.
+   * What is missing here may have been removed after the copy was made. The other devices remember that removal,
+   * so a restored record is a new change made now, otherwise it would come back only on this PC.
+   */
+  importSnapshot(raw, okUrl = (u) => /^https:\/\/anitube\.in\.ua\//.test(u), now = Date.now()) {
     if (!raw || typeof raw !== 'object') throw new Error('Некоректний файл резервної копії');
     const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
     if (!isObj(raw.progress) && !isObj(raw.history) && !isObj(raw.list) && !isObj(raw.source) && !isObj(raw.settings)) {
@@ -93,10 +115,10 @@ class Store {
     const counts = { progress: 0, history: 0, list: 0, source: 0 };
     if (isObj(raw.progress)) {
       for (const [k, v] of Object.entries(raw.progress)) {
-        if (!isObj(v) || !(Number(v.dur) > 0)) continue;
+        if (!/^-?\d+$/.test(k) || !isObj(v) || !(Number(v.dur) > 0)) continue;
         const t = Number(v.t) || 1;
         if (!this.data.progress[k] || t > (this.data.progress[k].t || 0)) {
-          const item = { pos: Math.round(Number(v.pos) || 0), dur: Math.round(Number(v.dur)) };
+          const item = { pos: Math.round(Number(v.pos) || 0), dur: Math.round(Number(v.dur)), ...(v.m ? { m: 1 } : {}) };
           this.data.progress[k] = { ...item, t };
           this.mark('p:' + k, item, t);
           counts.progress++;
@@ -105,19 +127,20 @@ class Store {
     }
     if (isObj(raw.history)) {
       for (const [u, v] of Object.entries(raw.history)) {
-        if (!isObj(v) || !v.url || !v.title) continue;
+        if (!isObj(v) || !v.title || v.url !== u || !okUrl(u)) continue;
+        const lost = !this.data.history[u];
         const t = Number(v.t) || 1;
         if (!this.data.history[u] || t > (this.data.history[u].t || 0)) {
           const { t: _t, ...rest } = v;
           this.data.history[u] = { ...rest, t };
-          this.mark('h:' + u, rest, t);
+          this.mark('h:' + u, rest, lost ? now : t);
           counts.history++;
         }
       }
     }
     if (isObj(raw.source)) {
       for (const [id, v] of Object.entries(raw.source)) {
-        if (!isObj(v) || typeof v.src !== 'string') continue;
+        if (!/^\d+$/.test(id) || !isObj(v) || typeof v.src !== 'string') continue;
         const t = Number(v.t) || 1;
         if (!this.data.source[id] || t > (this.data.source[id].t || 0)) {
           this.data.source[id] = { src: v.src, t };
@@ -128,13 +151,21 @@ class Store {
     }
     if (isObj(raw.list)) {
       for (const [id, v] of Object.entries(raw.list)) {
-        if (!isObj(v) || !v.id || !v.title || !v.url) continue;
-        const added = Number(v.added) || 1;
-        if (!this.data.list[id] || added > (this.data.list[id].added || 0)) {
-          this.data.list[id] = { ...v, added };
-          this.mark('l:' + id, this.data.list[id], added);
+        if (!isObj(v) || Number(id) !== v.id || !v.title || ![2, 3, 4].includes(v.status) || !okUrl(String(v.url))) continue;
+        const added = Number(v.added) || 0; // 0 = brought from the site, which does not tell the date
+        const here = this.data.list[id];
+        if (!here || added > (here.added || 0)) {
+          const item = { id: v.id, title: String(v.title), url: v.url, poster: String(v.poster || ''), status: v.status, added };
+          this.data.list[id] = item;
+          this.mark('l:' + id, item, here ? added : now);
+          this.toSite(item);
           counts.list++;
         }
+      }
+    }
+    if (isObj(raw.opening)) {
+      for (const [id, v] of Object.entries(raw.opening)) {
+        if (/^\d+$/.test(id) && isObj(v) && v.b > v.a && v.a >= 0 && !this.data.opening[id]) this.setOpening(Number(id), v, now);
       }
     }
     if (isObj(raw.settings)) {
@@ -151,10 +182,11 @@ class Store {
   everything() {
     const d = this.data;
     const out = {};
-    for (const [h, p] of Object.entries(d.progress)) out['p:' + h] = { t: p.t || 1, v: { pos: p.pos, dur: p.dur } };
+    for (const [h, p] of Object.entries(d.progress)) out['p:' + h] = { t: p.t || 1, v: { pos: p.pos, dur: p.dur, ...(p.m ? { m: 1 } : {}) } };
     for (const [u, { t, ...v }] of Object.entries(d.history)) out['h:' + u] = { t, v };
     for (const [i, s] of Object.entries(d.source)) out['s:' + i] = { t: s.t || 1, v: { src: s.src } };
     for (const [i, v] of Object.entries(d.list)) out['l:' + i] = { t: v.added || 1, v };
+    for (const [i, { t, ...v }] of Object.entries(d.opening)) out['o:' + i] = { t: t || 1, v };
     return out;
   }
 
@@ -168,10 +200,16 @@ class Store {
   apply({ k, t, v }) {
     const d = this.data;
     const id = k.slice(2);
-    if (k[0] === 'p') d.progress[id] = { pos: v.pos, dur: v.dur, t };
+    if (k[0] === 'p') d.progress[id] = { pos: v.pos, dur: v.dur, t, ...(v.m ? { m: 1 } : {}) };
     else if (k[0] === 'h') { if (v.gone) delete d.history[id]; else d.history[id] = { ...v, t }; }
     else if (k[0] === 's') d.source[id] = { src: v.src, t };
-    else if (k[0] === 'l') { if (v.status) d.list[id] = v; else delete d.list[id]; }
+    else if (k[0] === 'o') { if (v.gone) delete d.opening[id]; else d.opening[id] = { a: v.a, b: v.b, auto: v.auto !== false, t }; }
+    else if (k[0] === 'l') {
+      const was = d.list[id]?.status || 0;
+      if (v.status) d.list[id] = v; else delete d.list[id];
+      // the projector is a guest here: this PC passes its changes on to the site
+      if (was !== (v.status || 0)) this.toSite({ ...v, id: Number(id) });
+    }
   }
 
   sync() {
@@ -195,7 +233,9 @@ class Store {
       const body = await r.json();
       if (!body.id || !Array.isArray(body.items)) throw new Error('це не сервер синхронізації');
       if (this.data.sync !== s) return false; // switched to another server meanwhile
-      for (const [k, p] of sent) if (s.pending[k] === p) delete s.pending[k];
+      this.serverOld = !(body.v >= 2);
+      // an old server throws the openings away: keep them until it is updated
+      for (const [k, p] of sent) if (s.pending[k] === p && !(this.serverOld && k[0] === 'o')) delete s.pending[k];
       let changed = false;
       for (const it of body.items) if (!s.pending[it.k]) { this.apply(it); changed = true; }
       // the server was set up anew: give it all we have
@@ -215,6 +255,75 @@ class Store {
     }
   }
 }
+
+Object.assign(Store.prototype, {
+  // ---- account of the site
+  toSite(v) {
+    if (!this.data.site.name) return;
+    this.data.site.pending[v.id] = { status: v.status || 0, url: v.url || '' };
+    this.save();
+  },
+  siteLogin(name) {
+    const pending = {};
+    for (const v of Object.values(this.data.list)) pending[v.id] = { status: v.status, url: v.url, offline: true };
+    this.data.site = { name, last: 0, brought: [], pending };
+    this.save();
+  },
+  siteLogout() {
+    this.data.site = { name: '', last: 0, brought: [], pending: {} };
+    this.save();
+  },
+  /**
+   * Joins the lists with the ones read from the site, returns what the site has to be told.
+   * Never removes anything here: a half-loaded page must not wipe the lists.
+   */
+  siteMerge(remote, now = Date.now()) {
+    const { list, site } = this.data;
+    const byId = new Map(remote.filter((r) => r.id && [2, 3, 4].includes(r.status)).map((r) => [r.id, r]));
+    let changed = 0;
+    const put = (r, added) => {
+      const v = { id: r.id, title: r.title, url: r.url, poster: r.poster || list[r.id]?.poster || '', status: r.status, added };
+      list[r.id] = v;
+      this.mark('l:' + r.id, v, now);
+      changed++;
+    };
+    for (const [id, p] of Object.entries(site.pending)) {
+      const r = byId.get(Number(id));
+      if ((r?.status || 0) === p.status) delete site.pending[id];
+      else if (p.offline && r && r.status > p.status) { delete site.pending[id]; put(r, list[id]?.added || 0); }
+    }
+    for (const r of byId.values()) {
+      if (site.pending[r.id]) continue;
+      const here = list[r.id];
+      if (!here) put(r, site.brought.includes(r.status) ? now : 0);
+      else if (here.status !== r.status) put(r, now);
+    }
+    site.brought = [2, 3, 4];
+    site.last = now;
+    this.save();
+    if (changed) this.onChange();
+    return this.sitePending();
+  },
+  sitePending() { return Object.entries(this.data.site.pending).map(([id, p]) => ({ id: Number(id), status: p.status, url: p.url })); },
+  siteSent(id, status) {
+    if (this.data.site.pending[id]?.status === status) { delete this.data.site.pending[id]; this.save(); }
+  },
+
+  // ---- the projector
+  async cast(cmd) {
+    const url = this.data.sync.url;
+    if (!url) return { error: 'Спершу підключи сервер у налаштуваннях' };
+    await this.sync(); // the place in the episode goes first
+    if (this.serverOld) return { error: 'Онови сервер синхронізації, цей ще не вміє відкривати серії на проекторі' };
+    try {
+      const r = await this.fetch(url + '/cast', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Anitube-Sync': '1' }, body: JSON.stringify(cmd), signal: AbortSignal.timeout(9000)
+      });
+      if (!r.ok) throw new Error();
+      return { ok: !!(await r.json()).delivered };
+    } catch (_) { return { error: 'Сервер не відповідає' }; }
+  }
+});
 
 function normalize(url) {
   let u = String(url || '').trim().replace(/\/+$/, '');

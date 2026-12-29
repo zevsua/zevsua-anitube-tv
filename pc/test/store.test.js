@@ -74,3 +74,68 @@ test('адреса відео на сторінці плеєра', () => {
   assert.ok(HOSTS.test('ashdi.vip') && !HOSTS.test('ashdi.vip.evil.com') && !HOSTS.test('notashdi.vip'));
   assert.ok(MEDIA.test('jk39.ashdi.vip') && !MEDIA.test('notashdi.vip') && !MEDIA.test('ashdi.vip.evil.com'));
 });
+
+test('відновлення копії однакове на всіх пристроях', async () => {
+  const srv = await run(path.join(dir, 'bak.json'));
+  const url = 'http://127.0.0.1:' + PORT, now = Date.now();
+  const pc = new Store(path.join(dir, 'bpc.json')), tv = new Store(path.join(dir, 'btv.json'));
+  pc.connect(url); tv.connect(url);
+  pc.setList(a(7), 2, now - 9e6); pc.addHistory(a(7), '1 серія', 'u', now - 9e6); await pc.sync(); await tv.sync();
+  const copy = JSON.parse(JSON.stringify(pc.exportSnapshot()));
+  pc.setList(a(7), 0, now - 5e6); pc.removeHistory(a(7).url, now - 5e6); await pc.sync(); await tv.sync();
+  assert.equal(tv.data.list[7], undefined);
+  assert.deepEqual(pc.importSnapshot(copy), { progress: 0, history: 1, list: 1, source: 0 });
+  await pc.sync(); await tv.sync();
+  assert.equal(tv.data.list[7].status, 2); assert.equal(tv.data.list[7].added, now - 9e6); assert.equal(tv.view().history.length, 1);
+  const n = pc.importSnapshot({ list: { 9: { id: 9, title: 'x', url: 'javascript:1', status: 2 }, 8: { ...a(8), status: 'z' }, 6: { ...a(5), status: 2 } }, history: { 'http://evil/1': { url: 'http://evil/1', title: 'x' } } });
+  assert.deepEqual(n, { progress: 0, history: 0, list: 0, source: 0 });
+  // openings travel too, old servers do not lose them
+  pc.setOpening(7, { a: 90, b: 180 }); await pc.sync(); await tv.sync(); assert.deepEqual([tv.data.opening[7].a, tv.data.opening[7].b, tv.data.opening[7].auto], [90, 180, true]);
+  tv.setOpening(7, null); await tv.sync(); await pc.sync(); assert.equal(pc.data.opening[7], undefined);
+  const real = pc.fetch; pc.fetch = async (...x) => { const r = await real(...x); const b = await r.json(); delete b.v; return { ok: true, json: async () => b }; };
+  pc.setOpening(8, { a: 1, b: 90 }); await pc.sync(); assert.equal(pc.view().sync.old, true); assert.ok(pc.data.sync.pending['o:8']);
+  assert.match((await pc.cast({})).error, /Онови сервер/); pc.fetch = real; await pc.sync(); assert.equal(pc.data.sync.pending['o:8'], undefined);
+  await stop(srv);
+});
+
+test('команда на проектор', async () => {
+  const srv = await run(path.join(dir, 'cast.json'));
+  const url = 'http://127.0.0.1:' + PORT, H = { method: 'POST', headers: { 'X-Anitube-Sync': '1' }, body: '{}' };
+  const pc = new Store(path.join(dir, 'cpc.json')); pc.connect(url);
+  const w = fetch(url + '/wait', H).then((r) => r.json()); await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await pc.cast({ x: 1 }), { ok: true }); assert.deepEqual((await w).cmd, { x: 1 });
+  // the projector asks again a moment later
+  const c = pc.cast({ x: 2 }); await new Promise((r) => setTimeout(r, 400)); assert.deepEqual((await (await fetch(url + '/wait', H)).json()).cmd, { x: 2 }); assert.deepEqual(await c, { ok: true });
+  // nobody there
+  const t = Date.now(); assert.deepEqual(await pc.cast({ x: 3 }), { ok: false }); assert.ok(Date.now() - t < 7000);
+  // a projector that went away does not swallow the command
+  const ac = new AbortController(); fetch(url + '/wait', { ...H, signal: ac.signal }).catch(() => {}); await new Promise((r) => setTimeout(r, 100)); ac.abort(); await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await pc.cast({ x: 4 }), { ok: false });
+  await stop(srv);
+});
+
+test('списки акаунта', () => {
+  const s = new Store(path.join(dir, 'acc.json')), now = Date.now(), r = (id, status) => ({ ...a(id), status });
+  s.setList(a(1), 2, now - 5000); s.setList(a(3), 2, now - 5000); s.setList(a(5), 4, now - 5000);
+  assert.deepEqual(s.sitePending(), []); // no account: nothing for the site
+  s.siteLogin('Zevs');
+  // 1: only here -> send; 3: seen on the site already -> take; 5: seen here, planned there -> send; 2: only there -> take without a date
+  assert.deepEqual(s.siteMerge([r(2, 2), r(3, 4), r(5, 2)]).map((x) => [x.id, x.status]), [[1, 2], [5, 4]]);
+  assert.equal(s.data.list[3].status, 4); assert.equal(s.data.list[2].added, 0); assert.equal(s.data.list[5].status, 4);
+  s.siteSent(1, 2); s.siteSent(5, 4); assert.equal(s.view().site.waiting, 0);
+  // removed here -> the site is told once
+  s.setList(a(2), 0); assert.deepEqual(s.siteMerge([r(1, 2), r(2, 2), r(3, 4), r(5, 4)]).map((x) => [x.id, x.status]), [[2, 0]]); assert.equal(s.data.list[2], undefined); s.siteSent(2, 0);
+  // later additions on the site have a date, an empty answer removes nothing
+  s.siteMerge([r(6, 3)]); assert.ok(s.data.list[6].added > 0); s.siteMerge([]); assert.equal(Object.keys(s.data.list).length, 4);
+  // the projector changes something -> goes to the site as well
+  s.apply({ k: 'l:1', t: now, v: { ...a(1), status: 3, added: now } }); assert.deepEqual(s.sitePending().map((x) => [x.id, x.status]), [[1, 3]]);
+  s.siteLogout(); s.setList(a(9), 2); assert.deepEqual(s.sitePending(), []);
+});
+
+test('статистика', () => {
+  const Stats = require('../src/ui/stats'), now = new Date(2026, 11, 29, 20).getTime(), d = 864e5, e = (t, pos = 1400000, x = {}) => ({ pos, dur: 1440000, t, ...x });
+  const s = Stats.make({ 1: e(now - 1000), 2: e(now - 6 * d), 3: e(now - 20 * d), 4: e(now - 200 * d), 5: e(now - 1000, 600000), 6: e(now, 1440000, { m: 1 }), 7: e(5), 8: e(now, 10000) }, now);
+  assert.deepEqual([s.week.episodes, s.month.episodes, s.year.episodes, s.all.episodes], [2, 3, 4, 4]);
+  assert.equal(s.week.ms, 2 * 1440000 + 600000); assert.equal(s.days.length, 30); assert.equal(s.days[29].episodes, 1); assert.equal(s.days[23].episodes, 1);
+  assert.equal(s.months[11].episodes, 3); assert.equal(s.months.reduce((q, m) => q + m.episodes, 0), 4);
+});

@@ -9,7 +9,8 @@ const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT || 8377);
 const FILE = process.env.DATA || path.join(__dirname, 'data.json');
-const KEY = /^[phsl]:.{1,400}$/; // progress, history, source (dub), list
+const VERSION = 2; // 2: openings and "open on the projector"
+const KEY = /^[phslo]:.{1,400}$/; // progress, history, source (dub), list, opening
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_VALUE = 4096;
 const MAX_KEYS = 100000;
@@ -61,7 +62,35 @@ function sync(req) {
     const c = state.items[k];
     if (c.rev > since && !mine.has(k)) items.push({ k, t: c.t > 1e11 ? c.t - shift : c.t, v: c.v });
   }
-  return { id: state.id, rev: state.rev, items };
+  return { v: VERSION, id: state.id, rev: state.rev, items };
+}
+
+// ---- "open on the projector". The projector keeps a request open while AniTube is on its screen,
+// so a command reaches it at once. Nothing is stored: a command nobody takes in a few seconds is dropped.
+const waiting = new Set();
+let parked = null;
+
+function deliver(cmd) {
+  let ok = false;
+  for (const w of waiting) { w.done(cmd); ok = true; break; }
+  return ok;
+}
+function wait(res, send) {
+  const w = {};
+  const end = () => { clearTimeout(w.timer); waiting.delete(w); };
+  w.done = (cmd) => { end(); send(200, JSON.stringify({ v: VERSION, cmd: cmd || null })); };
+  w.timer = setTimeout(() => w.done(null), 25000);
+  res.on('close', end);
+  for (const old of [...waiting]) old.done(null); // one screen: the newest request is the live one
+  waiting.add(w);
+  if (parked) { const p = parked; parked = null; clearTimeout(p.timer); w.done(p.cmd); p.answer(true); }
+}
+function cast(cmd, send) {
+  const answer = (delivered) => send(200, JSON.stringify({ v: VERSION, delivered }));
+  if (deliver(cmd)) return answer(true);
+  if (parked) { clearTimeout(parked.timer); parked.answer(false); }
+  // the projector may be between two requests right now
+  parked = { cmd, answer, timer: setTimeout(() => { parked = null; answer(false); }, 5000) };
 }
 
 const server = http.createServer((req, res) => {
@@ -73,7 +102,7 @@ const server = http.createServer((req, res) => {
     return send(200, `AniTube sync працює. Записів: ${Object.keys(state.items).length}\n`, 'text/plain; charset=utf-8');
   }
   // the header can't be sent by a web page of another site, so sites in a browser can't touch the data
-  if (req.method !== 'POST' || req.url !== '/sync' || req.headers['x-anitube-sync'] !== '1') return send(404, '{}');
+  if (req.method !== 'POST' || !['/sync', '/wait', '/cast'].includes(req.url) || req.headers['x-anitube-sync'] !== '1') return send(404, '{}');
   const parts = [];
   let len = 0;
   req.on('data', (c) => {
@@ -85,6 +114,8 @@ const server = http.createServer((req, res) => {
     let body;
     try { body = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (e) { return send(400, '{}'); }
     if (!body || typeof body !== 'object') return send(400, '{}');
+    if (req.url === '/wait') return wait(res, send);
+    if (req.url === '/cast') return len > 16384 ? send(413, '{}') : cast(body, send);
     send(200, JSON.stringify(sync(body)));
   });
 });
