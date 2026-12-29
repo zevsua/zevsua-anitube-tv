@@ -1,7 +1,7 @@
 {
   "name": "anitube-pc",
   "productName": "AniTube",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "AniTube для ПК із синхронізацією з проектором",
   "author": "zevsua",
   "license": "GPL-3.0",
@@ -31,9 +31,17 @@
     },
     "nsis": {
       "artifactName": "AniTube-PC-${version}.exe",
-      "oneClick": true,
+      "oneClick": false,
       "createDesktopShortcut": "always",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "include": "installer.nsh",
+      "installerLanguages": [
+        "uk_UA"
+      ],
+      "language": "1058",
+      "runAfterFinish": true
     },
     "publish": {
       "provider": "generic",
