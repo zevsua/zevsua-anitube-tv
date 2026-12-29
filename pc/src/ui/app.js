@@ -17,7 +17,7 @@ const clock = (sec) => {
   const t = Math.max(0, Math.floor(sec)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
-const APP_VERSION = '1.1.1';
+let APP_VERSION = '';
 const WILL = 2, WATCH = 3, SEEN = 4; // numbers of anitube.in.ua
 const LIST = { [WATCH]: 'Переглядаю', [WILL]: 'Заплановано', [SEEN]: 'Подивився' };
 const STATUSES = [WATCH, WILL, SEEN];
@@ -38,7 +38,7 @@ function toast(t) {
   x.textContent = t;
   x.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => x.classList.remove('on'), 1400);
+  toastTimer = setTimeout(() => x.classList.remove('on'), 1400 + Math.max(0, t.length - 24) * 45); // longer texts need time to be read
 }
 const fail = (e) => {
   const m = String(e?.message || e).replace(/^Error invoking remote method '\w+': (\w*Error: )?/, '');
@@ -73,7 +73,7 @@ function draw() {
   if (here.scroll) requestAnimationFrame(() => { view.scrollTop = here.scroll; });
 }
 
-const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився']];
+const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['pick', 'Що подивитися'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився'], ['stats', 'Статистика']];
 function drawNav() {
   const count = (st) => Object.values(S.list).filter((x) => x.status === st).length;
   $('#nav').replaceChildren(
@@ -136,6 +136,7 @@ function closeMenu() { $('#menu').hidden = true; }
 async function setList(a, st) {
   await api.list({ id: a.id, title: a.title, url: a.url, poster: a.poster }, st);
   await reload();
+  sitePush();
   toast(st ? `Додано в «${LIST[st]}»` : 'Прибрано зі списку');
   here.scroll = view.scrollTop;
   draw();
@@ -230,6 +231,8 @@ const PAGES = {
     fillGrid(() => cached(h.tag + h.sort, () => Site.season(h.tag, h.sort)), 'За цей сезон поки нічого немає.');
   },
 
+  pick: pickPage,
+  stats: statsPage,
   watch: (h) => listPage(h, WATCH),
   will: (h) => listPage(h, WILL),
   seen: (h) => listPage(h, SEEN),
@@ -297,14 +300,15 @@ async function animePage(h) {
     const cur = pickSource();
     const src = d.sources[cur];
     const st = statusOf(item.id);
-    const lists = STATUSES.map((s) => el('button', { 'aria-pressed': st === s, onclick: async () => { await api.list(item, st === s ? 0 : s); await reload(); drawNav(); render(); } }, LIST[s]));
+    const lists = STATUSES.map((s) => el('button', { 'aria-pressed': st === s, onclick: async () => { await api.list(item, st === s ? 0 : s); await reload(); sitePush(); drawNav(); render(); } }, LIST[s]));
     const out = [el('h1', {}, item.title)];
     if (!src) {
       out.push(el('div', { class: 'actions' }, lists), note('Серій поки немає, або сайт показує їх лише після входу.'));
     } else {
       const n = nextIndex(src.episodes), e = src.episodes[n], p = progressOf(e.h);
       out.push(el('div', { class: 'actions' },
-        el('button', { class: 'main', onclick: () => openPlayer(item, d, cur, n) }, isStarted(e.h) ? `Продовжити ${epName(e)} з ${clock(p.pos / 1000)}` : `Дивитися ${epName(e)}`), lists));
+        el('button', { class: 'main', onclick: () => openPlayer(item, d, cur, n) }, isStarted(e.h) ? `Продовжити ${epName(e)} з ${clock(p.pos / 1000)}` : `Дивитися ${epName(e)}`),
+        S.sync.url ? el('button', { title: 'Відкрити цю серію на проекторі', onclick: () => cast(item, src, e, p && isStarted(e.h) ? p.pos : 0) }, 'На проектор') : null, lists));
       out.push(sourceChips(d.sources, cur, async (i) => { await api.source(item.id, d.sources[i].id); await reload(); render(); }));
       out.push(el('div', { class: 'block' }, el('h2', {}, `Серії, ${src.episodes.length}`), el('div', { class: 'eps' }, src.episodes.map((x, i) => {
         const s = Site.short(x.name), pr = progressOf(x.h);
@@ -314,13 +318,20 @@ async function animePage(h) {
           onclick: () => openPlayer(item, d, cur, i),
           oncontextmenu: (ev) => {
             ev.preventDefault();
-            const mark = (pos) => async () => { await api.progress(x.iframe, pos, pr?.dur || 1440000); await reload(); render(); };
+            const mark = (pos) => async () => { await api.progress(x.iframe, pos, pr?.dur || 1440000, true); await reload(); render(); };
             openMenu(ev.clientX, ev.clientY, [isSeen(x.h) ? ['Позначити непереглянутою', mark(0)] : ['Позначити переглянутою', mark(pr?.dur || 1440000)]]);
           }
         }, (isSeen(x.h) ? '✓ ' : '') + s, isStarted(x.h) ? el('span', { class: 'pbar' }, el('i', { style: `width:${pr.pos / pr.dur * 100}%` })) : null);
       }))));
     }
     if (d.description) out.push(el('p', { class: 'text' }, d.description));
+    if (d.series.length) out.push(el('div', { class: 'block' }, el('h2', {}, `Усі частини, ${d.series.length}`), el('div', { class: 'parts' }, d.series.map((x) => el('button', {
+      class: 'part', 'aria-current': x.cur ? 'true' : null, title: x.title,
+      onclick: () => { if (!x.cur) go({ name: 'anime', a: { id: x.id, title: x.title, url: x.url, poster: x.poster } }); },
+      oncontextmenu: (ev) => { ev.preventDefault(); if (!x.cur) cardMenu(ev, { id: x.id, title: x.title, url: x.url, poster: x.poster }, {}); }
+    },
+    x.poster ? el('img', { src: x.poster, alt: '', loading: 'lazy' }) : el('i', {}),
+    el('span', {}, el('b', {}, x.title), el('small', {}, x.meta), el('small', { class: 'st' }, [x.cur ? 'Ця частина' : '', LIST[statusOf(x.id)] || ''].filter(Boolean).join(', ')))))))) ;
     info.replaceChildren(...out);
   };
   h.render = render;
@@ -389,7 +400,8 @@ async function openPlayer(item, d, source, index) {
       btn('← Назад', 'Назад (Esc)', closePlayer),
       el('div', { class: 't' }, el('b', {}, item.title), el('span', { id: 'pName' }), el('span', { id: 'pInfo' })),
       btn('◀', 'Попередня серія (P)', () => step(-1), { 'aria-label': 'Попередня серія' }), btn('▶', 'Наступна серія (N)', () => step(1), { 'aria-label': 'Наступна серія' }),
-      btn('Опенінг', 'Пропустити опенінг (S)', skip),
+      el('span', { class: 'pair' }, btn('Опенінг', 'Пропустити опенінг (S)', skip), btn('▾', 'Позначити, де він починається й закінчується (O)', openingMenu, { 'aria-label': 'Позначки опенінгу' })),
+      S.sync.url ? btn('На проектор', 'Продовжити цю серію на проекторі', castNow) : null,
       el('button', { id: 'pRate', title: 'Швидкість ( < і > )', onclick: (e) => rateMenu(e) }, String(setting('rate', 1)).replace('.', ',') + '×'),
       btn('Мініплеєр', 'Відео в маленькому вікні поверх інших', () => command('pip')),
       btn('Серії', 'Показати або сховати список', () => { const r = $('.rail'); r.hidden = !r.hidden; api.setting('rail', !r.hidden); S.settings.rail = !r.hidden; }),
@@ -413,6 +425,8 @@ async function play(source, index, at) {
   P.opened0 = 0;
   P.nudges = 0;
   P.opened = Date.now();
+  P.skipped = false;
+  P.markFrom = null;
   P.token = {}; // changes with every opened episode
   const e = cur(), saved = progressOf(e.h);
   P.at = at ?? (saved && isStarted(e.h) && saved.pos < saved.dur - 60000 ? saved.pos / 1000 : 0);
@@ -461,12 +475,15 @@ function drawRail() {
   const rail = $('.rail');
   if (!rail) return;
   const src = P.d.sources[P.source];
+  // the background sync redraws it every now and then: the place where the viewer scrolled to must stay
+  const shown = P.source + ':' + P.index, same = rail.dataset.shown === shown, top = rail.scrollTop;
+  rail.dataset.shown = shown;
   const label = (s) => [s.studio, s.kind.toLowerCase(), s.player].filter(Boolean).join(', ');
   rail.replaceChildren(
     el('select', { 'aria-label': 'Озвучка', onchange: (e) => switchSource(Number(e.target.value)) }, P.d.sources.map((s, i) => el('option', { value: i, selected: i === P.source }, label(s)))),
     ...src.episodes.map((e, i) => el('button', { class: i === P.index ? 'now' : isSeen(e.h) ? 'seen' : '', onclick: () => { if (i !== P.index) play(P.source, i); } },
       e.name, el('small', {}, i === P.index ? 'зараз' : isSeen(e.h) ? '✓' : isStarted(e.h) ? clock(progressOf(e.h).pos / 1000) : ''))));
-  $('.rail .now')?.scrollIntoView({ block: 'nearest' });
+  if (same) rail.scrollTop = top; else $('.rail .now')?.scrollIntoView({ block: 'nearest' });
 }
 
 /** Another dub of the same episode, from the same second. */
@@ -508,6 +525,12 @@ async function tick() {
       if (Math.abs(v.pos - P.at) > 15) { await command('seekTo', P.at); return; }
     }
     P.last = v;
+    const o = S.opening[P.item.id];
+    if (o?.auto && !P.skipped && P.markFrom == null && P.settle <= 0 && !v.paused && v.pos >= o.a && v.pos < o.b - 3 && v.dur > o.b + 60) {
+      P.skipped = true; // once per episode: whoever goes back wants to see it
+      P.last = (await command('seekTo', o.b)) || P.last;
+      return toast('Опенінг пропущено');
+    }
     $('#pInfo').textContent = v.h ? Math.max(v.h, Math.round(v.w * 9 / 16)) + 'p' : '';
     $('#pRate').textContent = String(v.rate).replace('.', ',') + '×';
     if (++P.t % 5 === 0 && !v.paused) await api.progress(ep.iframe, v.pos * 1000, v.dur * 1000);
@@ -553,7 +576,64 @@ async function jump(sec) {
   const v = await command('seekBy', sec);
   if (v) { if (P) { P.last = v; P.settle = 0; } toast(`${sec > 0 ? '+' : '−'}${Math.abs(sec)} с, ${clock(v.pos)}`); }
 }
-const skip = () => jump(setting('skip', 85));
+/** Inside the marked opening: to its end. Otherwise forward by its length. */
+async function skip() {
+  const o = S.opening[P.item.id], pos = P.last?.pos;
+  P.skipped = true;
+  if (!o || !(pos >= o.a - 5 && pos < o.b - 1)) return jump(o ? o.b - o.a : setting('skip', 85));
+  const v = await command('seekTo', o.b);
+  if (v) { if (P) { P.last = v; P.settle = 0; } toast('Опенінг пропущено'); }
+}
+async function setOpening(o) {
+  if (!P?.item.id) return;
+  await api.opening(P.item.id, o);
+  await reload();
+}
+/** First press: the opening begins here, second: it ends here. */
+async function markOpening() {
+  const v = await command('state');
+  if (!v || !P) return;
+  if (!P.item.id) return toast('Для цього аніме позначити не вийде');
+  const pos = Math.round(v.pos), a = P.markFrom;
+  if (a == null || pos <= a) {
+    P.markFrom = pos;
+    return toast(`Початок опенінгу: ${clock(pos)}. Натисни O там, де він закінчиться`);
+  }
+  if (pos - a < 10) return toast('Закоротко. Натисни O в кінці опенінгу');
+  if (pos - a > 300) { P.markFrom = pos; return toast(`Більше 5 хвилин, тож почав спочатку: ${clock(pos)}`); }
+  P.markFrom = null;
+  P.skipped = true;
+  await setOpening({ a, b: pos, auto: true });
+  toast(`Запам'ятав: ${clock(a)}–${clock(pos)}. Далі пропускатиму сам`);
+}
+function openingMenu(e) {
+  const b = e.currentTarget.getBoundingClientRect(), o = S.opening[P.item.id];
+  const items = [];
+  if (P.markFrom != null) items.push([`Закінчується тут (почався о ${clock(P.markFrom)})`, markOpening], ['Скасувати позначку', () => { P.markFrom = null; }]);
+  else items.push([o ? 'Позначити заново: починається тут' : 'Починається тут', markOpening]);
+  if (o) {
+    items.push([(o.auto ? '✓ ' : '') + `Пропускати самостійно ${clock(o.a)}–${clock(o.b)}`, () => setOpening({ ...o, auto: !o.auto })]);
+    items.push(['Забути позначки', async () => { await setOpening(null); toast('Позначки прибрано'); }]);
+  }
+  openMenu(b.left, b.bottom + 4, items, b);
+}
+
+// ---- to the projector
+async function cast(item, src, ep, pos) {
+  toast('Відкриваю на проекторі…');
+  const r = await api.cast({ id: item.id, title: item.title, url: item.url, poster: item.poster, src: src.id, episode: ep.name, iframe: ep.iframe, pos });
+  toast(r.error || (r.ok ? 'Відкрито на проекторі' : 'Проектор не відповів. Відкрий на ньому AniTube і спробуй ще раз'));
+  return !!r.ok;
+}
+async function castNow() {
+  const now = P, v = P.last;
+  await command('pause');
+  await saveNow();
+  if (await cast(now.item, now.d.sources[now.source], cur(), v ? v.pos * 1000 : P.at * 1000) && P === now) {
+    P.last = null; // from here on the place is kept by the projector
+    closePlayer();
+  }
+}
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
 async function rate(r) {
   S.settings.rate = r;
@@ -575,7 +655,7 @@ function peek() {
 }
 
 // the same physical keys work in the Ukrainian layout
-const LAYOUT = { а: 'f', т: 'n', з: 'p', і: 's', ь: 'm', б: '<', ю: '>', ',': '<', '.': '>' };
+const LAYOUT = { а: 'f', т: 'n', з: 'p', і: 's', ь: 'm', щ: 'o', б: '<', ю: '>', ',': '<', '.': '>' };
 async function playerKey(key) {
   if (!P) return;
   let k = key.length === 1 ? key.toLowerCase() : key;
@@ -590,6 +670,7 @@ async function playerKey(key) {
   else if (k === 'n') step(1);
   else if (k === 'p') step(-1);
   else if (k === 's') skip();
+  else if (k === 'o') markOpening();
   else if (k === 'm') command('mute');
   else if (k === '<' || k === '>') {
     const now = P.last?.rate || 1, i = RATES.reduce((b, r, j) => (Math.abs(r - now) < Math.abs(RATES[b] - now) ? j : b), 0);
@@ -631,7 +712,9 @@ function settings() {
   }));
   const backupMsg = el('p', { class: 'muted', style: 'margin:0' });
   d.replaceChildren(
-    el('h2', {}, 'Синхронізація з проектором'), state,
+    ...accountBlock(myToken),
+    el('h2', { style: 'margin-top:22px' }, 'Синхронізація з проектором'), state,
+    s.url && s.old ? el('p', { class: 'warn' }, 'На сервері стара версія. Позначки опенінгів і кнопка «На проектор» запрацюють, коли його оновиш.') : '',
     el('div', { class: 'row' }, address, el('button', { class: 'main', onclick: () => address.value.trim() && connect(address.value) }, 'Підключити')),
     el('div', { class: 'row' },
       el('div', { class: 'btns' },
@@ -683,12 +766,196 @@ function settings() {
       el('span', {}, el('kbd', {}, '↑ / ↓'), ' Гучність'),
       el('span', {}, el('kbd', {}, 'M'), ' Без звуку'),
       el('span', {}, el('kbd', {}, 'S'), ' Пропустити опенінг'),
+      el('span', {}, el('kbd', {}, 'O'), ' Початок / кінець опенінгу'),
       el('span', {}, el('kbd', {}, 'N / P'), ' Наст. / попер. серія'),
       el('span', {}, el('kbd', {}, '< / >'), ' Швидкість'),
       el('span', {}, el('kbd', {}, 'F'), ' На весь екран')),
-    el('div', { class: 'end' }, el('span', { class: 'ver' }, `AniTube PC ${APP_VERSION}`), el('button', { onclick: () => d.close() }, 'Готово')));
+    el('div', { class: 'end' }, el('span', { class: 'ver' }, `AniTube PC ${APP_VERSION}`,
+      el('button', { class: 'link', onclick: async (e) => {
+        const b = e.currentTarget;
+        b.textContent = 'Перевіряю…';
+        const r = await api.checkUpdate();
+        b.textContent = r.error || (r.version ? `Є версія ${r.version}, кнопка зліва внизу` : 'Це найновіша версія');
+      } }, 'Перевірити оновлення')), el('button', { onclick: () => d.close() }, 'Готово')));
   d.onclose = () => { settingsToken++; };
   if (!d.open) d.showModal();
+}
+
+// ---------------------------------------------------------------- account of the site
+
+let siteError = '';
+let siteQueue = Promise.resolve(); // one thing at a time, so that an old answer never undoes a fresh change
+const inTurn = (f) => { const r = siteQueue.then(f); siteQueue = r.catch(() => {}); return r; };
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function pushPending() {
+  for (const x of await api.sitePending()) {
+    await Site.send(x.id, x.status);
+    await api.siteSent(x.id, x.status);
+    await pause(250);
+  }
+}
+const siteDone = async (e) => {
+  siteError = e ? fail(e) : '';
+  await reload();
+  drawNav();
+  const x = $('#accState');
+  if (x) x.textContent = accountText();
+};
+/** passes the changes on; a failure is not lost, the next try takes it */
+const sitePush = () => S.site.name && inTurn(async () => {
+  if (!S.site.name) return;
+  try { await pushPending(); await siteDone(); } catch (e) { await siteDone(e); }
+});
+/** the lists from the site and back. first = right after logging in */
+const siteSync = (first = '') => (S.site.name || first) && inTurn(async () => {
+  try {
+    const name = first || S.site.name;
+    const me = await Site.whoAmI();
+    if (!me) throw new Error('Вхід на сайті застарів, увійди ще раз');
+    const remote = await Site.lists(me);
+    if (!first && S.site.name !== name) return;
+    await api.siteMerge(me, remote, !!first);
+    await reload();
+    await pushPending();
+    await siteDone();
+  } catch (e) {
+    await siteDone(e);
+    if (first) throw e;
+  }
+  if (!P && PAGE_OF[here.name]) { here.scroll = view.scrollTop; draw(); }
+});
+const accountText = () => (siteError ? `${siteError}.${S.site.waiting ? ` Чекає змін: ${S.site.waiting}, передам пізніше.` : ''}`
+  : `Списки однакові з сайтом${S.site.last ? ', перевірено о ' + new Date(S.site.last).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) : ''}.`);
+
+function accountBlock(token) {
+  const still = () => settingsToken === token && $('#dialog').open;
+  const title = el('h2', {}, 'Акаунт anitube.in.ua');
+  if (S.site.name) {
+    const state = el('p', { id: 'accState' }, accountText());
+    return [title, state, el('div', { class: 'row' }, el('b', {}, S.site.name), el('div', { class: 'btns' },
+      el('button', { onclick: async () => { state.textContent = 'Оновлюю списки…'; await siteSync(); } }, 'Оновити списки'),
+      el('button', { onclick: async () => { S = await api.logout(); siteError = ''; cache.clear(); drawNav(); if (still()) settings(); } }, 'Вийти')))];
+  }
+  const state = el('p', { id: 'accState' }, 'Після входу «Переглядаю», «Заплановано» і «Подивився» будуть однакові тут і на сайті.');
+  const name = el('input', { type: 'text', placeholder: 'Логін', 'aria-label': 'Логін', autocomplete: 'off', spellcheck: 'false' });
+  const pass = el('input', { type: 'password', placeholder: 'Пароль', 'aria-label': 'Пароль', autocomplete: 'off' });
+  const button = el('button', { class: 'main', type: 'submit' }, 'Увійти');
+  return [title, state, el('form', {
+    class: 'row',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      if (!name.value.trim() || !pass.value) return;
+      const user = name.value.trim(), secret = pass.value;
+      pass.value = '';
+      button.disabled = true;
+      state.textContent = 'Входжу…';
+      try {
+        const me = Site.userName(await api.login(user, secret)) || user;
+        cache.clear();
+        state.textContent = 'Увійшов. Забираю списки із сайту…';
+        await siteSync(me);
+        toast('Списки об\'єднано');
+        if (still()) settings();
+      } catch (x) {
+        button.disabled = false;
+        state.textContent = fail(x) + '.';
+      }
+    }
+  }, name, pass, button),
+  el('p', { class: 'muted' }, 'Пароль іде тільки на сайт, програма його не зберігає. Якщо ти входив через Google, спершу ',
+    el('a', { href: BASE + '/index.php?do=lostpassword', target: '_blank' }, 'задай пароль на сайті'), '.')];
+}
+
+// ---------------------------------------------------------------- what to watch
+
+function pickPage(h) {
+  const planned = Object.values(S.list).filter((x) => x.status === WILL);
+  h.genres ||= [];
+  h.sort ||= 'rating';
+  if (h.pick && !planned.some((x) => x.id === h.pick)) h.pick = 0;
+  const box = el('div', { class: 'lucky' });
+  const another = () => {
+    const rest = planned.filter((x) => x.id !== h.pick);
+    h.pick = (rest.length ? rest : planned)[Math.floor(Math.random() * (rest.length || planned.length))].id;
+    show();
+  };
+  const show = () => {
+    const a = S.list[h.pick];
+    if (!a) {
+      box.replaceChildren(el('div', {}, el('h2', {}, 'Випадкове із «Заплановано»'),
+        el('p', { class: 'sub' }, planned.length ? `У списку ${planned.length}. Програма вибере за тебе.` : 'Список «Заплановано» порожній. Додай туди аніме, і програма вибиратиме за тебе.')),
+      planned.length ? el('button', { class: 'main', onclick: another }, 'Вибрати') : '');
+      return;
+    }
+    const about = el('p', { class: 'sub' });
+    box.replaceChildren(a.poster ? el('img', { src: a.poster, alt: '' }) : '', el('div', {},
+      el('h2', {}, a.title), about,
+      el('div', { class: 'actions' }, el('button', { class: 'main', onclick: () => go({ name: 'anime', a }) }, 'Відкрити'), planned.length > 1 ? el('button', { onclick: another }, 'Інше') : null)));
+    cached('a' + a.url, () => Site.details(a.url)).then((d) => { if (h.pick === a.id) about.textContent = d.description; }).catch(() => {});
+  };
+  show();
+
+  const set = (o) => { Object.assign(h, o, { items: null, page: 0, end: false, scroll: view.scrollTop }); draw(); };
+  const now = new Date().getFullYear();
+  const years = (k, label) => el('select', { 'aria-label': label, onchange: (e) => {
+    const y = Number(e.target.value) || 0;
+    const o = { [k]: y };
+    // "from 2024 to 2010" would find nothing
+    if (k === 'from' && y && h.to && h.to < y) o.to = y;
+    if (k === 'to' && y && h.from && h.from > y) o.from = y;
+    set(o);
+  } }, el('option', { value: 0 }, label), Array.from({ length: now - 1969 }, (_, i) => now - i).map((y) => el('option', { value: y, selected: h[k] === y }, y)));
+  view.append(heading('Що подивитися'), box,
+    el('div', { class: 'bar' }, el('h2', {}, 'За жанром і роком'), el('div', { class: 'chips' }, years('from', 'Від року'), years('to', 'До року'),
+      [['rating', 'За рейтингом'], ['views', 'За переглядами'], ['year', 'За роком']].map(([k, t]) => el('button', { 'aria-pressed': h.sort === k, onclick: () => set({ sort: k }) }, t)))),
+    el('div', { class: 'chips genres' }, Site.GENRES.map(([g, t]) => el('button', { 'aria-pressed': h.genres.includes(g), onclick: () => set({ genres: h.genres.includes(g) ? h.genres.filter((x) => x !== g) : [...h.genres, g] }) }, t)),
+      h.genres.length || h.from || h.to ? el('button', { class: 'link', onclick: () => set({ genres: [], from: 0, to: 0 }) }, 'Скинути') : null));
+  const o = { genres: h.genres, from: h.from, to: h.to, sort: h.sort };
+  infiniteGrid(h, (n) => cached('f' + JSON.stringify([o, n]), () => Site.browse(o, n)), h.genres.length > 1 ? 'Аніме, де є всі ці жанри разом, не знайшлося. Прибери один із них.' : 'За такими умовами нічого не знайшлося.');
+}
+
+// ---------------------------------------------------------------- statistics
+
+const many = (n, one, few, lots) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a > 1 && a < 5 && (b < 12 || b > 14) ? few : lots; };
+const series = (n) => `${n} ${many(n, 'серія', 'серії', 'серій')}`;
+const spent = (ms) => { const m = Math.round(ms / 60000), hr = Math.floor(m / 60); return hr ? `${hr} год${m % 60 ? ` ${m % 60} хв` : ''}` : `${m} хв`; };
+
+function statsPage(h) {
+  h.by ||= 'days';
+  const s = Stats.make(S.progress);
+  view.append(heading('Статистика'));
+  if (!s.all.ms) return view.append(note('Тут з\'явиться, скільки серій і годин ти подивився.'));
+  view.append(el('div', { class: 'tiles' }, [['week', '7 днів'], ['month', '30 днів'], ['year', 'Рік'], ['all', 'Увесь час']].map(([k, t]) =>
+    el('div', { class: 'tile' }, el('span', {}, t), el('b', {}, spent(s[k].ms)), el('span', {}, series(s[k].episodes))))));
+
+  const data = s[h.by], days = h.by === 'days';
+  const name = (x) => new Date(x.from).toLocaleDateString('uk', days ? { day: 'numeric', month: 'long' } : { month: 'long', year: 'numeric' }).replace(' р.', '');
+  const short = (x) => (days ? new Date(x.from).toLocaleDateString('uk', { day: '2-digit', month: '2-digit' }) : new Date(x.from).toLocaleDateString('uk', { month: 'short' }).replace('.', ''));
+  const top = Math.max(...data.map((x) => x.ms)) / 3600e3;
+  const stepH = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200].find((x) => top / x <= 4) || 500, max = Math.max(stepH, Math.ceil(top / stepH) * stepH);
+  const lines = Array.from({ length: Math.round(max / stepH) + 1 }, (_, i) => i * stepH);
+  const tip = el('div', { class: 'tip', hidden: true });
+  const say = (x, i) => { tip.replaceChildren(el('b', {}, x.ms ? spent(x.ms) : 'Нічого'), el('span', {}, `${name(x)}${x.ms ? ', ' + series(x.episodes) : ''}`)); tip.hidden = false; tip.style.left = Math.min(90, Math.max(10, (i + .5) / data.length * 100)) + '%'; };
+  view.append(el('div', { class: 'bar' }, el('h2', {}, days ? 'Години по днях' : 'Години по місяцях'), el('div', { class: 'chips' },
+    [['days', '30 днів'], ['months', '12 місяців']].map(([k, t]) => el('button', { 'aria-pressed': h.by === k, onclick: () => { h.by = k; h.scroll = view.scrollTop; draw(); } }, t)))),
+  el('div', { class: 'chart' },
+    el('div', { class: 'plot', onmouseleave: () => { tip.hidden = true; } },
+      lines.map((x) => el('div', { class: 'gl', style: `bottom:${x / max * 100}%` }, el('span', {}, x === max ? `${String(x).replace('.', ',')} год` : String(x).replace('.', ',')))),
+      data.map((x, i) => el('div', { class: 'col', style: `left:${i / data.length * 100}%;width:${100 / data.length}%`, onmouseenter: () => say(x, i) }, x.ms ? el('i', { style: `height:${x.ms / 3600e3 / max * 100}%` }) : null)), tip),
+    el('div', { class: 'ax' }, data.map((x, i) => el('span', {}, days && (data.length - 1 - i) % 5 ? '' : short(x))))),
+  el('details', {}, el('summary', {}, 'Показати таблицею'), el('table', {}, el('tr', {}, el('th', {}, days ? 'День' : 'Місяць'), el('th', {}, 'Час'), el('th', {}, 'Серій')),
+    [...data].reverse().filter((x) => x.ms).map((x) => el('tr', {}, el('td', {}, name(x)), el('td', {}, spent(x.ms)), el('td', {}, x.episodes))))),
+  el('p', { class: 'muted' }, 'Рахується побачене на ПК і на проекторі. Кожна серія йде один раз, у день останнього перегляду. Позначені переглянутими вручну не рахуються.'));
+}
+
+// ---------------------------------------------------------------- update
+
+function drawUpdate(u) {
+  const b = $('#update');
+  b.hidden = !u.version;
+  b.disabled = u.percent != null;
+  b.textContent = u.percent == null ? (u.error ? 'Не вийшло, ще раз' : `Оновити до ${u.version}`) : u.percent < 100 ? `Завантажую ${u.percent}%` : 'Встановлюю…';
 }
 
 // ---------------------------------------------------------------- start
@@ -719,6 +986,7 @@ document.addEventListener('mousedown', (e) => { if (!e.target.closest('#menu')) 
 addEventListener('blur', closeMenu);
 $('#back').onclick = back;
 $('#syncState').onclick = settings;
+$('#update').onclick = () => api.update();
 $('#searchForm').onsubmit = (e) => {
   e.preventDefault();
   const q = $('#search').value.trim();
@@ -729,10 +997,12 @@ $('#searchForm').onsubmit = (e) => {
 
 (async () => {
   BASE = await api.base();
+  APP_VERSION = await api.version();
   Site.init(BASE, (p, form, ajax) => api.page(p, form, ajax));
   await reload();
   api.on('key', playerKey);
   api.on('fullscreen', (on) => { document.body.classList.toggle('fs', on); if (on) peek(); });
+  api.on('update', drawUpdate);
   api.on('flush', async () => {
     try { await saveNow(); } catch (_) {}
     api.flushed();
@@ -741,6 +1011,7 @@ $('#searchForm').onsubmit = (e) => {
     // something came from the projector
     S = s;
     drawNav();
+    if (s.site.waiting && !siteError) sitePush();
     if (P) {
       // avoid closing an open dubbing dropdown when background sync arrives
       if (document.activeElement?.closest?.('.rail select')) return;
@@ -751,4 +1022,6 @@ $('#searchForm').onsubmit = (e) => {
   });
   if (!S.history.length) here = { name: 'new' };
   draw();
+  siteSync();
+  setInterval(() => siteSync(), 10 * 60000);
 })();

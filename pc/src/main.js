@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { Store, discover } = require('./store');
 const streams = require('./streams');
+const updates = require('./updates');
 
 // another address only for tests
 const BASE = (!app.isPackaged && process.env.ANITUBE_BASE) || 'https://anitube.in.ua';
@@ -35,6 +36,7 @@ const clamp = (x, min, max, fallback) => { const n = Number(x); return Number.is
 const COMMANDS = {
   seekTo: (x) => `v.currentTime=Math.max(0,Math.min(${num(x)},v.duration-1))`,
   seekBy: (x) => `v.currentTime=Math.max(0,Math.min(v.currentTime+${num(x)},v.duration-1))`,
+  state: () => ';',
   toggle: () => `v.paused?v.play():v.pause()`,
   play: () => `v.play()`,
   pause: () => `v.pause()`,
@@ -66,7 +68,7 @@ async function command(name, value) {
   return (await videoState())?.s ?? null;
 }
 
-const HOTKEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'f', 'F', 'n', 'N', 'p', 'P', 's', 'S', 'm', 'M', 'Escape', 'F11',
+const HOTKEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'f', 'F', 'n', 'N', 'p', 'P', 's', 'S', 'm', 'M', 'o', 'O', 'щ', 'Щ', 'Escape', 'F11',
   '<', '>', ',', '.', 'а', 'А', 'т', 'Т', 'з', 'З', 'і', 'І', 'ь', 'Ь', 'б', 'Б', 'ю', 'Ю']);
 
 app.on('web-contents-created', (_e, wc) => {
@@ -251,11 +253,57 @@ app.whenReady().then(() => {
   });
 
   handle('store', () => store.view());
-  handle('progress', (i, p, d) => { store.setProgress(String(i), num(p), num(d)); });
+  handle('progress', (i, p, d, manual) => { store.setProgress(String(i), num(p), num(d), Date.now(), !!manual); });
   handle('history', (a, ep, i) => { store.addHistory(a, String(ep), String(i)); });
   handle('unhistory', (u) => { store.removeHistory(String(u)); store.sync(); });
   handle('source', (id, s) => { store.setSource(num(id), String(s)); });
   handle('list', (a, st) => { store.setList(a, num(st)); store.sync(); });
+  handle('opening', (id, o) => {
+    const a = Math.round(num(o?.a)), b = Math.round(num(o?.b));
+    if (o && !(a >= 0 && b > a)) return;
+    store.setOpening(num(id), o ? { a, b, auto: o.auto !== false } : null);
+    store.sync();
+  });
+  handle('cast', (c) => store.cast({
+    id: num(c?.id), title: String(c?.title), url: String(c?.url), poster: String(c?.poster || ''),
+    src: String(c?.src), episode: String(c?.episode), iframe: String(c?.iframe), pos: Math.round(num(c?.pos))
+  }));
+
+  // account: the password goes to the site and nowhere else, only its cookies stay, as in any browser
+  const site = session.defaultSession;
+  const forget = async () => {
+    for (const c of await site.cookies.get({ url: BASE })) await site.cookies.remove(BASE + c.path, c.name).catch(() => {});
+  };
+  handle('login', async (name, password) => {
+    await forget();
+    const r = await site.fetch(BASE + '/', {
+      method: 'POST', body: new URLSearchParams({ login: 'submit', login_name: String(name), login_password: String(password) }), signal: AbortSignal.timeout(25000)
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const html = await r.text();
+    const got = await site.cookies.get({ url: BASE });
+    if (!['dle_user_id', 'dle_password'].every((n) => got.some((c) => c.name === n && c.value && c.value !== 'deleted'))) {
+      await forget();
+      throw new Error('Сайт не прийняв логін або пароль');
+    }
+    await site.cookies.flushStore();
+    return html;
+  });
+  handle('logout', async () => { await forget(); store.siteLogout(); return store.view(); });
+  handle('siteMerge', (name, remote, first) => {
+    if (first) store.siteLogin(String(name));
+    if (!store.data.site.name || !Array.isArray(remote)) return [];
+    const left = store.siteMerge(remote);
+    store.sync();
+    return left;
+  });
+  handle('sitePending', () => store.sitePending());
+  handle('siteSent', (id, status) => { store.siteSent(num(id), num(status)); });
+
+  handle('version', () => app.getVersion());
+  handle('checkUpdate', () => updates.check());
+  handle('update', () => updates.install());
+
   handle('setting', (k, v) => {
     const allowed = ['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate'];
     if (!allowed.includes(k)) return;
@@ -311,6 +359,7 @@ app.whenReady().then(() => {
   handle('flushed', () => { finishClose(); });
 
   createWindow();
+  updates.start((state) => send('update', state));
   store.sync();
   setInterval(() => store.sync(), 30000);
 });

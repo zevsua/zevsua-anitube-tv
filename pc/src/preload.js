@@ -5,9 +5,10 @@ const api = {};
 for (const ch of [
   'base', 'page', 'store', 'progress', 'history', 'unhistory', 'source', 'list',
   'setting', 'sync', 'connect', 'discover', 'stream', 'sub', 'video', 'command',
-  'nudge', 'fullscreen', 'flushed', 'backup', 'restore'
+  'nudge', 'fullscreen', 'flushed', 'backup', 'restore', 'version',
+  'opening', 'cast', 'login', 'logout', 'siteMerge', 'sitePending', 'siteSent', 'update', 'checkUpdate'
 ]) api[ch] = call(ch);
 api.on = (ch, f) => {
-  if (['store', 'key', 'fullscreen', 'flush'].includes(ch)) ipcRenderer.on(ch, (_e, v) => f(v));
+  if (['store', 'key', 'fullscreen', 'flush', 'update'].includes(ch)) ipcRenderer.on(ch, (_e, v) => f(v));
 };
 contextBridge.exposeInMainWorld('api', api);

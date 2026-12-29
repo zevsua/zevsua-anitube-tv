@@ -62,6 +62,64 @@ const Site = (() => {
     return list(parse(await page('/index.php?do=search', form)));
   }
 
+  /** "All parts" of the anime in their order; the page marks itself as the current one */
+  function series(doc, url) {
+    const out = [...doc.querySelectorAll('.afc-grid .afc')].map((c) => {
+      const cur = c.classList.contains('afc--cur');
+      const u = cur ? url : abs(c.querySelector('a[href*=".html"]')?.getAttribute('href') || '');
+      return { id: animeId(u), url: u, cur, n: text(c.querySelector('.afc-n')), title: text(c.querySelector('.afc-title')), meta: text(c.querySelector('.afc-meta')), poster: image(c.querySelector('.afc-poster')) };
+    }).filter((x) => x.id && x.title);
+    return out.length > 1 ? out : [];
+  }
+
+  // the numbers of genres in the filter of the site (/pidbirka/)
+  const GENRES = [[70, 'Антиутопія'], [73, 'Бойове мистецтво'], [52, 'Бойовик'], [10, 'Буденність'], [72, 'Війна'], [14, 'Готика'], [77, 'Деменція'], [19, 'Детектив'], [75, 'Джьосей'], [71, 'Для дітей'], [16, 'Драма'], [65, 'Еротика'], [15, 'Еччі'], [4, 'Жахи'], [29, 'Зомбі'], [81, 'Ісекай'], [60, 'Історія'], [62, 'Казка'], [61, 'Кіберпанк'], [58, 'Кодомо'], [5, 'Комедія'], [57, 'Махо-шьоджьо'], [9, 'Меха'], [20, 'Містика'], [56, 'Музичний'], [68, 'Надприродне'], [47, 'Пародія'], [45, 'Постапокаліптика'], [3, 'Пригоди'], [69, 'Психологія'], [11, 'Романтика'], [76, 'Сейнен'], [12, 'Спорт'], [21, 'Триллер'], [41, 'Фантастика'], [6, 'Фентезі'], [22, 'Школа'], [49, 'Шьоджьо'], [55, 'Шьоджьо-аї'], [7, 'Шьонен'], [59, 'Шьонен-аї']];
+
+  /** o: {genres: [id], from, to, sort}; several genres = all of them at once */
+  async function browse(o, n = 1) {
+    const q = new URLSearchParams();
+    for (const g of o.genres || []) q.append('genre[]', g);
+    if (o.from) q.set('yf', o.from);
+    if (o.to) q.set('yt', o.to);
+    q.set('sort', o.sort || 'rating');
+    q.set('dir', 'desc');
+    if (n > 1) q.set('page', n);
+    const doc = parse(await page('/pidbirka/?' + q));
+    // past the end the site shows some page again
+    return n > 1 && n > maxPage(doc) ? [] : list(doc);
+  }
+
+  // ---- account
+  const userName = (html) => parse(html).querySelector('#logform .log_ava img')?.getAttribute('alt')?.trim() || '';
+  const whoAmI = async () => userName(await page('/'));
+  const KINDS = { watch: 3, will: 2, seen: 4 };
+
+  /** everything in the lists of the account; any failure fails the whole reading */
+  async function lists(user) {
+    const out = [];
+    for (const [kind, status] of Object.entries(KINDS)) {
+      const known = new Set();
+      for (let n = 1, max = 1; n <= Math.min(max, 60); n++) {
+        let doc;
+        try { doc = parse(await page(`/mylists/${encodeURIComponent(user)}/${kind}/page/${n}/`)); } catch (e) {
+          if (/HTTP 404/.test(e?.message)) break; // an empty list
+          throw e;
+        }
+        max = Math.max(max, maxPage(doc));
+        const fresh = list(doc).filter((a) => a.id && !known.has(a.id));
+        if (!fresh.length) break;
+        fresh.forEach((a) => { known.add(a.id); out.push({ id: a.id, title: a.title, url: a.url, poster: a.poster, status }); });
+      }
+    }
+    return out;
+  }
+  async function send(id, status) {
+    const raw = await page('/mylists/', { news_id: String(id), status_id: String(status) }, true);
+    let j = null;
+    try { j = JSON.parse(raw); } catch (_) {}
+    if (!j?.success) throw new Error(j?.message || 'Сайт не зберіг зміну');
+  }
+
   const nice = (s) => (s === s.toUpperCase() ? s.charAt(0) + s.slice(1).toLowerCase() : s);
 
   async function details(url) {
@@ -74,7 +132,8 @@ const Site = (() => {
       title: (text(doc.querySelector('article.story h2, .story_c h2')) || meta('og:title')).replace(/^Дивитися /, '').replace(/( українською)? онлайн$/, ''),
       poster: meta('og:image') ? abs(meta('og:image')) : image(doc.querySelector('.story_c_left')),
       description: (text(doc.querySelector('.story_c_text')) || meta('og:description')).replace(/^Дивитися .{1,200}? онлайн /, ''),
-      sources: []
+      sources: [],
+      series: series(doc, url)
     };
     if (html.includes('playlists-ajax')) {
       const hash = (/dle_login_hash\s*=\s*'([^']+)'/.exec(html) || [])[1] || '';
@@ -138,5 +197,5 @@ const Site = (() => {
     return m ? m[1] : name.trim();
   }
 
-  return { init: (b, p) => { base = b; page = p; }, list, latest, season, search, details, playlists, describe, seasons, short, parse };
+  return { GENRES, browse, userName, whoAmI, lists, send, series, init: (b, p) => { base = b; page = p; }, list, latest, season, search, details, playlists, describe, seasons, short, parse };
 })();
