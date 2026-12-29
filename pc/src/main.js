@@ -352,12 +352,16 @@ app.whenReady().then(() => {
   handle('siteSent', (id, status) => { store.siteSent(num(id), num(status)); });
 
   handle('freshDue', (all) => store.freshDue(Date.now(), !!all));
-  handle('freshCheck', (id, src, eps) => (Array.isArray(eps) ? store.freshCheck(num(id), String(src), eps.map((e) => ({ s: String(e.s), h: String(e.h) }))) : []));
+  handle('freshCheck', (id, src, eps) => (Array.isArray(eps) ? store.freshCheck(num(id), String(src), eps.map((e) => ({ s: String(e.s), h: [].concat(e.h).map(String) }))) : []));
   handle('freshClear', (id) => { store.freshClear(num(id)); });
   /** news: [{id, title, eps: [number]}] */
   handle('notify', (news) => {
     if (store.data.settings.notify === false || !Array.isArray(news)) return;
-    const what = (x) => (x.eps.length === 1 ? `${/^\d/.test(x.eps[0]) ? x.eps[0] + ' серія' : x.eps[0]}` : `${x.eps[0]}–${x.eps[x.eps.length - 1]} серії`);
+    const what = ({ eps }) => {
+      if (eps.length === 1) return /^\d/.test(eps[0]) ? eps[0] + ' серія' : eps[0];
+      const row = eps.every((s, i) => i === 0 || Number(s) === Number(eps[i - 1]) + 1);
+      return (row ? `${eps[0]}–${eps[eps.length - 1]}` : eps.slice(0, 5).join(', ')) + ' серії';
+    };
     const open = (id) => () => { showWindow(); send('open', id); };
     if (news.length > 3) return notify('Нові серії', news.map((x) => x.title).join(', '), open(0));
     for (const x of news) notify('Нова серія', `${x.title}: ${what(x)}`, open(num(x.id)));

@@ -31,7 +31,7 @@ const statusOf = (id) => S.list[id]?.status || 0;
 const progressOf = (h) => S.progress[h];
 const isSeen = (h) => { const p = progressOf(h); return !!p && p.dur > 0 && p.pos >= p.dur * 0.9; };
 /** new episodes nobody has begun to watch yet, neither here nor on the projector */
-const freshOf = (id) => (statusOf(id) === WATCH ? (S.fresh[id]?.eps || []).filter((e) => !isSeen(e.h) && !isStarted(e.h)) : []);
+const freshOf = (id) => (statusOf(id) === WATCH ? (S.fresh[id]?.eps || []).filter((e) => !e.h.some((h) => isSeen(h) || isStarted(h))) : []);
 const isStarted = (h) => { const p = progressOf(h); return !!p && p.pos > 30000 && !isSeen(h); };
 
 let toastTimer;
@@ -315,12 +315,16 @@ async function animePage(h) {
     if (!src) {
       out.push(el('div', { class: 'actions' }, lists), note('Серій поки немає, або сайт показує їх лише після входу.'));
     } else {
-      const fresh = new Set(freshOf(item.id).map((x) => x.h));
+      const news = freshOf(item.id), fresh = new Set(news.flatMap((x) => x.h));
       const n = nextIndex(src.episodes), e = src.episodes[n], p = progressOf(e.h);
       out.push(el('div', { class: 'actions' },
         el('button', { class: 'main', onclick: () => openPlayer(item, d, cur, n) }, isStarted(e.h) ? `Продовжити ${epName(e)} з ${clock(p.pos / 1000)}` : `Дивитися ${epName(e)}`),
         S.sync.url ? el('button', { title: 'Відкрити цю серію на проекторі', onclick: () => cast(item, src, e, p && isStarted(e.h) ? p.pos : 0) }, 'На проектор') : null, lists));
       out.push(sourceChips(d.sources, cur, async (i) => { await api.source(item.id, d.sources[i].id); await reload(); render(); }));
+      // a new episode that this player does not have yet
+      const away = news.find((x) => !src.episodes.some((y) => x.h.includes(y.h)));
+      const where = away ? d.sources.findIndex((s) => s.episodes.some((y) => away.h.includes(y.h))) : -1;
+      if (where >= 0) out.push(el('div', { class: 'actions' }, el('button', { onclick: () => openPlayer(item, d, where, d.sources[where].episodes.findIndex((y) => away.h.includes(y.h))) }, `Нова ${/^\d/.test(away.s) ? away.s + ' серія' : away.s} поки лише в плеєрі ${d.sources[where].player || d.sources[where].studio}. Дивитися`)));
       out.push(el('div', { class: 'block' }, el('h2', {}, `Серії, ${src.episodes.length}`), el('div', { class: 'eps' }, src.episodes.map((x, i) => {
         const s = Site.short(x.name), pr = progressOf(x.h);
         return el('button', {
@@ -912,8 +916,14 @@ function checkFresh(all = false) {
           cache.set('a' + a.url, { v: d, t: Date.now() });
           const src = d.sources.find((s) => s.id === S.source[id]?.src) || d.sources[0];
           if (src) {
-            // the numbers of dubs shift when the site adds one, so the name belongs to the mark too
-            const added = await api.freshCheck(id, [src.id, src.kind, src.studio].join('|'), src.episodes.map((e) => ({ s: Site.short(e.name), h: hash(e.iframe) })));
+            // the same dub in all its players: an episode often comes to one of them first
+            const eps = new Map();
+            for (const s of d.sources) if (s.kind === src.kind && s.studio === src.studio) for (const e of s.episodes) {
+              const n = Site.short(e.name);
+              if (!eps.has(n)) eps.set(n, { s: n, h: [] });
+              eps.get(n).h.push(hash(e.iframe));
+            }
+            const added = await api.freshCheck(id, src.kind + '|' + src.studio, [...eps.values()].sort((x, y) => (parseFloat(x.s) || 1e9) - (parseFloat(y.s) || 1e9)));
             if (added.length) news.push({ id, title: a.title, eps: added.map((e) => e.s) });
           }
           failed = 0;
@@ -926,8 +936,8 @@ function checkFresh(all = false) {
       freshRun = null;
       await reload();
       drawNav();
-      if (news.length && !P && ['watch', 'continue'].includes(here.name)) { here.scroll = view.scrollTop; draw(); }
-      else if (news.length && !P) here.render?.();
+      const open = ['watch', 'continue'].includes(here.name) || (here.name === 'anime' && news.some((x) => x.id === here.a.id));
+      if (news.length && !P && open) { here.scroll = view.scrollTop; draw(); }
       drawFresh();
       if (all) toast(news.length ? 'Є нові серії' : freshNote || 'Нових серій немає');
     }

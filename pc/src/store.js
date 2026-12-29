@@ -260,17 +260,20 @@ class Store {
 Object.assign(Store.prototype, {
   // ---- new episodes of what is being watched
   /**
-   * src: which dub was counted, eps: its episodes [{s: number, h: hash}] in order. Returns the ones that were not there before.
+   * src: which dub was looked at, eps: its episodes in all players [{s: number, h: [hashes]}]. Returns the ones that were not there before.
+   * By numbers, not by count: the site has gaps and fills them later.
    * The first look and another dub only set the starting point.
    */
   freshCheck(id, src, eps, now = Date.now()) {
     const f = this.data.fresh[id];
     this.save();
-    if (!f || f.src !== src) { this.data.fresh[id] = { src, n: eps.length, eps: [], t: now, chg: now }; return []; }
+    if (!f || f.src !== src) { this.data.fresh[id] = { src, known: eps.map((e) => e.s), eps: [], t: now, chg: now }; return []; }
     f.t = now;
-    const added = eps.slice(f.n);
-    if (!added.length) return []; // also when the site showed fewer than before: they are not new when they come back
-    f.n = eps.length;
+    const added = eps.filter((e) => !f.known.includes(e.s));
+    // an episode marked as new may appear in one more player
+    for (const e of f.eps) e.h = eps.find((x) => x.s === e.s)?.h || e.h;
+    if (!added.length) return [];
+    f.known.push(...added.map((e) => e.s)); // what disappears from the site for a while stays known
     f.chg = now;
     f.eps = f.eps.concat(added).slice(-50);
     return added;
