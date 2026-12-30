@@ -389,7 +389,10 @@ app.whenReady().then(() => {
   handle('friendSave', (name, f) => {
     if (!Array.isArray(f?.items)) return;
     store.friendSave(String(name).slice(0, 80), {
-      t: num(f.t), ts: num(f.ts),
+      t: num(f.t), ts: num(f.ts), looked: num(f.looked), visit: String(f.visit || '').slice(0, 60),
+      avatar: String(f.avatar || '').startsWith(BASE + '/') ? String(f.avatar) : '',
+      news: (Array.isArray(f.news) ? f.news : []).slice(0, 60).filter((x) => String(x?.url).startsWith(BASE + '/'))
+        .map((x) => ({ t: num(x.t), id: num(x.id), title: String(x.title).slice(0, 300), url: String(x.url), poster: String(x.poster || ''), status: num(x.status) })),
       items: f.items.slice(0, 8000).filter((x) => num(x?.id) > 0 && [2, 3, 4].includes(x.status) && String(x.url).startsWith(BASE + '/'))
         .map((x) => ({ id: num(x.id), title: String(x.title).slice(0, 300), url: String(x.url), poster: String(x.poster || ''), status: x.status }))
     });
@@ -407,7 +410,7 @@ app.whenReady().then(() => {
       if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] });
       return;
     }
-    const allowed = ['notify', 'skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate'];
+    const allowed = ['notify', 'projector', 'server', 'skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate'];
     if (!allowed.includes(k)) return;
     if (k === 'rate') v = clamp(v, 0.25, 3, 1);
     else if (k === 'skip') v = Math.round(clamp(v, 10, 300, 85));
