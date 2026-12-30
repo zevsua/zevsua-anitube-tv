@@ -54,6 +54,7 @@ let here = { name: 'continue' };
 let ticket = 0; // answers for a page that is no longer open are dropped
 
 function go(page, keep = true) {
+  fpanel = null; // the panel of friends would lie over the new page
   if (keep) past.push({ ...here, scroll: view.scrollTop });
   here = page;
   draw();
@@ -712,6 +713,11 @@ function rateMenu(e) {
   const curRate = P?.last?.rate || setting('rate', 1);
   openMenu(b.left, b.bottom + 4, RATES.map((r) => [(Math.abs(r - curRate) < 0.01 ? '✓ ' : '') + String(r).replace('.', ',') + '×', () => rate(r)]), b);
 }
+/** our player tells about it itself */
+async function loudness(dir) {
+  const v = await command('volume', dir);
+  if (v && P && !P.own && v.vol != null) toast(Loud.text(v.vol));
+}
 let peekTimer;
 function peek() {
   const b = $('.pbarTop');
@@ -730,8 +736,8 @@ async function playerKey(key) {
   if (k === ' ') { const v = await command('toggle'); if (v) toast(v.paused ? 'Пауза' : 'Грає'); }
   else if (k === 'ArrowLeft') jump(-st);
   else if (k === 'ArrowRight') jump(st);
-  else if (k === 'ArrowUp') command('volume', 0.1);
-  else if (k === 'ArrowDown') command('volume', -0.1);
+  else if (k === 'ArrowUp') loudness(1);
+  else if (k === 'ArrowDown') loudness(-1);
   else if (k === 'f' || k === 'F11') api.fullscreen();
   else if (k === 'n') step(1);
   else if (k === 'p') step(-1);
@@ -1168,7 +1174,10 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') { if (e.target === $('#search')) view.focus(); else if ($('#friends').contains(e.target)) closeFriends(); else back(); }
 });
 document.addEventListener('mouseup', (e) => { if (e.button === 3) { e.preventDefault(); back(); } });
-document.addEventListener('mousedown', (e) => { if (!e.target.closest('#menu')) closeMenu(); });
+document.addEventListener('mousedown', (e) => {
+  if (!e.target.closest('#menu')) closeMenu();
+  if (fpanel && e.button === 0 && e.target.closest('#right, #side')) { fpanel = null; drawFriends(); }
+});
 addEventListener('blur', closeMenu);
 $('#back').onclick = back;
 $('#syncState').onclick = settings;
@@ -1220,7 +1229,7 @@ $('#searchForm').onsubmit = (e) => {
   siteSync();
   setTimeout(() => checkFresh(), 15000);
   loadFriends().then(() => { if (!Object.keys(F).length) return; drawFriends(); if (['new', 'continue'].includes(here.name)) draw(); });
-  setTimeout(() => refreshFriends(), 40000);
+  setTimeout(() => refreshFriends(), 6000);
   setInterval(() => refreshFriends(), 20 * 60000);
   setInterval(() => siteSync(), 10 * 60000);
 })();

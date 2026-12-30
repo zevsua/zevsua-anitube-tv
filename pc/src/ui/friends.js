@@ -3,7 +3,6 @@
 let F = {}; // {name: {t, ts, items: [{id, title, url, poster, status}]}}
 let friendsOf = new Map(); // anime id -> [{name, status}]
 let friendsNote = '';
-let friendsRun = null;
 const FRIEND_DOES = { 3: 'дивиться', 2: 'у планах', 4: 'переглянуто' };
 const FACES = ['#8fc7ff', '#f2a6c4', '#9fdba6', '#d3b7ff', '#ffc27a', '#7fd8d3', '#f0a08c', '#cfd685'];
 
@@ -58,45 +57,73 @@ function friendNews(old, next) {
   const fresh = next.items.filter((x) => was.get(x.id) !== x.status).map((x) => ({ ...x, t }));
   return fresh.concat(old.news || []).slice(0, 60);
 }
-async function takeProfile(name, f) {
-  const p = await Site.profile(name);
-  return p ? { ...f, avatar: p.avatar, visit: p.visit } : f;
+const friendsBusy = new Set(); // whose picture or lists are on the way
+const friendsSay = (t) => { friendsNote = t; for (const x of document.querySelectorAll('.friendsState')) x.textContent = t; };
+let friendsQueue = Promise.resolve(); // one reading at a time
+
+/** The picture alone: quick, so it does not wait for the long lists. */
+async function refreshFace(name) {
+  try {
+    const p = await Site.profile(name);
+    if (!p || !F[name]) return false;
+    const same = F[name].avatar === p.avatar && F[name].visit === p.visit;
+    Object.assign(F[name], { avatar: p.avatar, visit: p.visit });
+    if (!same) { await api.friendSave(name, F[name]); drawFriends(); }
+    return true;
+  } catch (_) { return false; }
 }
 
-/** The short lists every hour, the long "seen" once a day. */
-function refreshFriends(all = false) {
+async function refreshLists(name, kinds) {
+  const f = F[name];
+  let next = await takeFriend(name, kinds);
+  // gone from the short lists: most likely it is among the seen now
+  const left = new Set(next.items.map((x) => x.id));
+  if (!kinds.includes('seen') && f.items.some((x) => !left.has(x.id))) next = { ...next, ...await takeFriend(name, ['watch', 'will', 'seen']) };
+  if (!F[name]) return false; // removed meanwhile
+  // all at once gone looks like a trouble of the site, not of the friend
+  if (kinds.length === 3 && !next.items.length && f.items.length) return false;
+  next = { ...next, avatar: F[name].avatar, visit: F[name].visit, looked: F[name].looked, news: friendNews(f, next) };
+  const changed = next.news.length !== (f.news || []).length || next.items.length !== f.items.length;
+  F[name] = next;
+  await api.friendSave(name, next);
+  return changed;
+}
+
+/** The short lists every hour, the long "seen" once a day. only: this friend, now and everything; all: everybody now. */
+function refreshFriends(all = false, only = '') {
   if (!S.site.name || !Object.keys(F).length) return Promise.resolve();
-  return friendsRun ||= (async () => {
+  const names = () => (only ? [only] : Object.keys(F)).filter((n) => F[n]);
+  if (all || only) for (const n of names()) friendsBusy.add(n);
+  // pictures first and at once: also those that were never taken
+  const faces = names().filter((n) => all || only || !F[n].visit).map((n) => refreshFace(n));
+  drawFriends();
+  const run = friendsQueue.then(async () => {
     let changed = false;
-    const say = (t) => { friendsNote = t; for (const x of document.querySelectorAll('.friendsState')) x.textContent = t; };
     try {
+      await Promise.all(faces);
       let known = false;
-      for (const name of Object.keys(F)) {
-        const f = F[name], now = Date.now();
-        const kinds = [...(all || now - f.t > 3600e3 ? ['watch', 'will'] : []), ...(all || now - f.ts > 24 * 3600e3 ? ['seen'] : [])];
+      for (const name of names()) {
+        const f = F[name], now = Date.now(), every = all || only;
+        const kinds = [...(every || now - f.t > 3600e3 ? ['watch', 'will'] : []), ...(every || now - f.ts > 24 * 3600e3 ? ['seen'] : [])];
         if (!kinds.length) continue;
         if (!known) { if (!(await Site.whoAmI()).name) throw new Error('Вхід на сайті застарів, увійди ще раз'); known = true; }
-        say(`Оновлюю списки: ${name}…`);
-        let next = await takeFriend(name, kinds);
-        // gone from the short lists: most likely it is among the seen now
-        const left = new Set(next.items.map((x) => x.id));
-        if (!kinds.includes('seen') && f.items.some((x) => !left.has(x.id))) next = { ...next, ...await takeFriend(name, ['watch', 'will', 'seen']) };
-        try { next = await takeProfile(name, next); } catch (_) { /* the old picture is fine */ }
-        if (!F[name]) continue; // removed meanwhile
-        // all at once gone looks like a trouble of the site, not of the friend
-        if (kinds.length === 3 && !next.items.length && f.items.length) continue;
-        next.news = friendNews(f, next);
-        F[name] = next;
-        changed = true;
-        await api.friendSave(name, next);
+        friendsSay(`Оновлюю списки: ${name}…`);
+        if (!every) await refreshFace(name);
+        if (await refreshLists(name, kinds)) changed = true;
+        friendsBusy.delete(name);
+        indexFriends();
+        drawFriends();
       }
-      say('');
-    } catch (e) { say(fail(e) + '.'); } finally {
-      friendsRun = null;
+      friendsSay('');
+      if (only) toast(`${only}: оновлено`);
+    } catch (e) { friendsSay(fail(e) + '.'); } finally {
+      for (const n of names()) friendsBusy.delete(n);
       indexFriends();
       if (changed) repaint(); else drawFriends();
     }
-  })();
+  });
+  friendsQueue = run.catch(() => {});
+  return run;
 }
 
 /** The form that adds a friend by the nick. done(name) */
@@ -152,7 +179,7 @@ function friendsPage(h) {
   const time = new Date(f.t).toLocaleString('uk', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
   if (!friendsNote) state.textContent = `Оновлено ${time}`;
   view.append(el('div', { class: 'bar' }, state, el('div', { class: 'chips' },
-    el('button', { onclick: () => refreshFriends(true) }, 'Оновити'),
+    el('button', { onclick: () => refreshFriends(true, h.who) }, 'Оновити'),
     el('button', { onclick: async () => {
       const gone = h.who;
       delete F[gone];
@@ -179,7 +206,7 @@ const upTo99 = (n) => (n > 99 ? '99+' : String(n));
 function repaint() {
   if (!P && here.name !== 'wheel') { here.scroll = view.scrollTop; draw(); } else drawFriends();
 }
-function closeFriends() { fpanel = null; drawFriends(); view.focus(); }
+function closeFriends() { fpanel = null; drawFriends(); view.focus({ preventScroll: true }); }
 function openFriends(mode, who) {
   const same = fpanel && fpanel.mode === mode && fpanel.who === who;
   fpanel = same ? null : { mode, who };
@@ -193,10 +220,14 @@ function openFriends(mode, who) {
   }
   drawFriends();
   $('#fpanel').scrollTop = 0;
-  if (mode === 'add' && fpanel) $('#fpanel input')?.focus();
+  if (mode === 'add' && fpanel) $('#fpanel input')?.focus({ preventScroll: true });
 }
 
+let fdrawn = ''; // what is on the screen: drawing the same again would only make the pictures blink
 function drawFriends() {
+  const key = JSON.stringify([fpanel?.mode, fpanel?.who, S.site.name, [...friendsBusy], Object.entries(F).map(([n, f]) => [n, f.t, f.avatar, f.visit, unseen(f), f.items.length]), Object.values(S.list).map((x) => x.id + '/' + x.status).join()]);
+  if (key === fdrawn) return;
+  fdrawn = key;
   const names = Object.keys(F), all = names.reduce((n, x) => n + unseen(F[x]), 0);
   const badge = (n) => (n ? el('b', {}, upTo99(n)) : null);
   const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
@@ -205,18 +236,20 @@ function drawFriends() {
   svg.append(path);
   $('#frail').replaceChildren(
     el('button', { class: 'fico', title: 'Новини друзів', 'aria-label': `Новини друзів${all ? ', нового: ' + all : ''}`, 'aria-pressed': fpanel?.mode === 'news', onclick: () => openFriends('news') }, svg, badge(all)),
-    ...names.map((n) => el('button', { class: 'fface', title: n, 'aria-label': n + (unseen(F[n]) ? ', нового: ' + unseen(F[n]) : ''), 'aria-pressed': fpanel?.who === n, onclick: () => openFriends('friend', n),
-      oncontextmenu: (e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, [['Усі списки', () => go({ name: 'friends', who: n })], ['Оновити', () => refreshFriends(true)]]); } }, face(n), badge(unseen(F[n])))),
+    ...names.map((n) => el('button', { class: 'fface' + (friendsBusy.has(n) ? ' busy' : ''), title: n, 'aria-label': n + (unseen(F[n]) ? ', нового: ' + unseen(F[n]) : ''), 'aria-pressed': fpanel?.who === n, onclick: () => openFriends('friend', n),
+      oncontextmenu: (e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, [['Усі списки', () => go({ name: 'friends', who: n })], ['Оновити', () => refreshFriends(true, n)]]); } }, face(n), badge(unseen(F[n])))),
     el('button', { class: 'fplus', title: 'Додати друга', 'aria-label': 'Додати друга', 'aria-pressed': fpanel?.mode === 'add', onclick: () => openFriends('add') }, '+'));
 
   const box = $('#fpanel');
   if (fpanel?.who && !F[fpanel.who]) fpanel = null;
-  document.body.classList.toggle('fopen', !!fpanel);
-  if (!fpanel) { box.hidden = true; return box.replaceChildren(); }
+  // it lies over the page and slides out from behind the strip, so nothing on the page moves
+  const was = box.classList.contains('open');
+  box.classList.toggle('open', !!fpanel);
+  box.inert = !fpanel;
+  if (!fpanel) return; // what was there leaves together with the panel
   // somebody is typing a nick there
-  if (fpanel.mode === 'add' && !box.hidden && $('.fadd', box) && S.site.name) return;
+  if (fpanel.mode === 'add' && was && $('.fadd', box) && S.site.name) return;
   const keep = box.scrollTop;
-  box.hidden = false;
   const state = el('p', { class: 'sub friendsState' }, friendsNote);
   const cross = el('button', { class: 'cross', title: 'Згорнути (Esc)', 'aria-label': 'Згорнути', onclick: closeFriends }, '›');
   const login = !S.site.name && el('div', { class: 'note' }, 'Сайт показує списки інших людей лише тим, хто увійшов в акаунт anitube.', el('button', { onclick: settings }, 'Увійти в акаунт'));
@@ -260,6 +293,6 @@ function friendPanel(box, cross, state, name) {
     watch.length > 6 ? el('button', { onclick: full(WATCH) }, `Ще ${watch.length - 6}`) : '',
     ...(both.length ? [el('h3', {}, `Запланували ви обоє, ${both.length}`),
       el('div', { class: 'fboth' }, both.slice(0, 8).map((x) => withPeek(el('button', { 'aria-label': x.title, onclick: () => go({ name: 'anime', a: x }) }, x.poster ? el('img', { src: x.poster, alt: '', loading: 'lazy' }) : x.title), x))),
-      el('button', { class: 'main', onclick: () => { const k = wheelAdd(both); if (here.name === 'wheel') draw(); else go({ name: 'wheel' }); toast(k ? `На колесі додалося: ${k}` : 'Усе це вже на колесі'); } }, 'Кинути на колесо')] : []),
+      el('button', { class: 'main', onclick: () => { const k = wheelAdd(both); if (here.name === 'wheel') draw(); else go({ name: 'wheel' }); closeFriends(); toast(k ? `На колесі додалося: ${k}` : 'Усе це вже на колесі'); } }, 'Кинути на колесо')] : []),
     el('button', { onclick: full(WATCH) }, 'Усі списки на весь екран'));
 }

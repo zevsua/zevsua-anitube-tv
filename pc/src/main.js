@@ -5,6 +5,7 @@ const path = require('path');
 const { Store, discover } = require('./store');
 const streams = require('./streams');
 const updates = require('./updates');
+const { Loud } = require('./ui/hash');
 
 // another address only for tests
 const BASE = (!app.isPackaged && process.env.ANITUBE_BASE) || 'https://anitube.in.ua';
@@ -32,7 +33,7 @@ const send = (ch, v) => { if (win && !win.isDestroyed()) win.webContents.send(ch
 
 /** The longest video of a frame: ads are short and must not count as watching. */
 const FIND = `(()=>{let b=null;for(const v of document.querySelectorAll('video'))if(v.duration>60&&(!b||v.duration>b.duration))b=v;return b})()`;
-const STATE = `(()=>{const v=${FIND};return v?{pos:v.currentTime,dur:v.duration,paused:v.paused,ended:v.ended,rate:v.playbackRate,h:v.videoHeight,w:v.videoWidth}:null})()`;
+const STATE = `(()=>{const v=${FIND};return v?{pos:v.currentTime,dur:v.duration,paused:v.paused,ended:v.ended,rate:v.playbackRate,vol:v.volume,h:v.videoHeight,w:v.videoWidth}:null})()`;
 /** The player shows its ad in a separate short video before the episode. We wait for its end. */
 const AD = `[...document.querySelectorAll('video')].some(v=>v.duration>0&&v.duration<=60&&!v.paused&&!v.ended)`;
 const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
@@ -45,7 +46,7 @@ const COMMANDS = {
   play: () => `v.play()`,
   pause: () => `v.pause()`,
   rate: (x) => `v.playbackRate=${clamp(x, 0.25, 3, 1)}`,
-  volume: (x) => `v.muted=false;v.volume=Math.min(1,Math.max(0,v.volume+${num(x)}))`,
+  volume: (x) => `v.muted=false;v.volume=(${Loud.step.toString().replace(/^step/, 'function')})(v.volume,${num(x) < 0 ? -1 : 1})`.replace(/Loud\.at\(volume\)/g, 'Math.sqrt(volume)').replace('Loud.volume(', '((a)=>a*a)('),
   mute: () => `v.muted=!v.muted`,
   pip: () => `document.pictureInPictureElement?document.exitPictureInPicture():v.requestPictureInPicture()`
 };
@@ -415,7 +416,7 @@ app.whenReady().then(() => {
     if (k === 'rate') v = clamp(v, 0.25, 3, 1);
     else if (k === 'skip') v = Math.round(clamp(v, 10, 300, 85));
     else if (k === 'step') v = Math.round(clamp(v, 1, 120, 10));
-    else if (k === 'volume') v = Math.round(clamp(v, 0, 1, 1) * 100) / 100;
+    else if (k === 'volume') v = Math.round(clamp(v, 0, 1, 1) * 1e5) / 1e5;
     store.setSetting(k, v);
   });
 
