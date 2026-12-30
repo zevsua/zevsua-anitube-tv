@@ -135,7 +135,7 @@ const Site = (() => {
         const visit = [...doc.querySelectorAll('.pp-stats li')].find((x) => /візит/i.test(x.textContent));
         // the nick is in the title of the window; the big name in it is what the person calls himself, and somebody else may have that as a nick
         const nick = (/^Користувач:\s*(.+)$/.exec(doc.querySelector('#dleprofilepopup')?.getAttribute('title')?.trim() || '') || [])[1]?.trim();
-        return { name: nick || name, real: text(doc.querySelector('.pp-name')), avatar: /noavatar/.test(src) || !src ? '' : abs(src), visit: text(visit?.querySelector('b')) };
+        return { name: nick || name, real: text(doc.querySelector('.pp-name')) || nick || name, avatar: /noavatar/.test(src) || !src ? '' : abs(src), visit: text(visit?.querySelector('b')) };
       }
       if (/не знайдено/.test(html)) return null;
       session = ''; // an old session: once more with a new number

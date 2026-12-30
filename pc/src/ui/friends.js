@@ -6,8 +6,9 @@ let friendsNote = '';
 const FRIEND_DOES = { 3: 'дивиться', 2: 'у планах', 4: 'переглянуто' };
 const FACES = ['#8fc7ff', '#f2a6c4', '#9fdba6', '#d3b7ff', '#ffc27a', '#7fd8d3', '#f0a08c', '#cfd685'];
 
-/** How a friend is called here: the owner may give a name of his own. Everything is looked up by the login, name is always that. */
-const called = (name) => F[name]?.alias || name;
+/** Everything is looked up by the login: name in the code is always that. Shown is the name from the site's profile, or the one the owner gave instead of it. */
+const siteName = (name) => F[name]?.real || name;
+const called = (name) => F[name]?.alias || siteName(name);
 /** the picture of the site, or the first letter on a colour of its own */
 function face(name, cls = '') {
   let n = 0;
@@ -68,9 +69,10 @@ async function refreshFace(name) {
   try {
     const p = await Site.profile(name);
     if (!p || !F[name]) return false;
-    const same = F[name].avatar === p.avatar && F[name].visit === p.visit && F[name].real === p.real;
+    const was = called(name), same = F[name].avatar === p.avatar && F[name].visit === p.visit && F[name].real === p.real;
     Object.assign(F[name], { avatar: p.avatar, visit: p.visit, real: p.real });
-    if (!same) { await api.friendSave(name, F[name]); drawFriends(); }
+    const renamed = called(name) !== was;
+    if (!same) { await api.friendSave(name, F[name]); drawFriends(); if (renamed && here.name === 'friends') repaint(); }
     return true;
   } catch (_) { return false; }
 }
@@ -97,7 +99,7 @@ function refreshFriends(all = false, only = '') {
   const names = () => (only ? [only] : Object.keys(F)).filter((n) => F[n]);
   if (all || only) for (const n of names()) friendsBusy.add(n);
   // pictures first and at once: also those that were never taken
-  const faces = names().filter((n) => all || only || !F[n].visit).map((n) => refreshFace(n));
+  const faces = names().filter((n) => all || only || !F[n].visit || !F[n].real).map((n) => refreshFace(n));
   drawFriends();
   const run = friendsQueue.then(async () => {
     let changed = false;
@@ -175,7 +177,7 @@ function friendsPage(h) {
   h.tab ||= WATCH;
   const state = el('span', { class: 'sub friendsState' }, friendsNote);
   const add = friendForm(state, (name) => { h.who = name; h.tab = WATCH; h.scroll = 0; if (mine === ticket) draw(); });
-  view.append(el('div', { class: 'bar' }, el('div', { class: 'chips' }, names.map((n) => el('button', { 'aria-pressed': n === h.who, onclick: () => { h.who = n; h.scroll = 0; draw(); } }, face(n, 'mini'), called(n)))), add));
+  view.append(el('div', { class: 'bar' }, el('div', { class: 'chips' }, names.map((n) => el('button', { 'aria-pressed': n === h.who, title: 'Логін: ' + n, onclick: () => { h.who = n; h.scroll = 0; draw(); } }, face(n, 'mini'), called(n)))), add));
   if (!names.length) { view.append(state, note('Введи логін друга або встав посилання на його профіль. Побачиш, що він дивиться, планує й уже подивився.')); return; }
 
   const f = F[h.who], both = friendBoth(h.who), of = (st) => (st === 'both' ? both : f.items.filter((x) => x.status === st));
@@ -209,8 +211,7 @@ const upTo99 = (n) => (n > 99 ? '99+' : String(n));
 function repaint() {
   if (!P && here.name !== 'wheel') { here.scroll = view.scrollTop; draw(); } else drawFriends();
 }
-/** the login and what the person calls himself on the site: whatever is not in the name already */
-const friendHint = (n) => [...new Set([called(n), n, F[n].real].filter(Boolean))].map((x, i) => (i ? x : '')).filter(Boolean).join(', ') || n;
+const friendHint = (n) => (called(n) === n ? n : `${called(n)} (${n})`);
 function renameFriend(n) {
   if (fpanel?.who !== n) openFriends('friend', n);
   fpanel.rename = true;
@@ -219,7 +220,7 @@ function renameFriend(n) {
 }
 async function setAlias(n, text) {
   const t = text.trim().slice(0, 40);
-  F[n].alias = t === n ? '' : t;
+  F[n].alias = t === siteName(n) ? '' : t; // empty: back to the name from the site
   if (fpanel) fpanel.rename = false;
   await api.friendSave(n, F[n]);
   repaint();
@@ -304,12 +305,12 @@ function newsPanel(box, cross, state, names) {
 function friendPanel(box, cross, state, name) {
   const f = F[name], of = (st) => f.items.filter((x) => x.status === st), watch = of(WATCH), both = friendBoth(name), news = (f.news || []).slice(0, 5);
   const full = (tab) => () => go({ name: 'friends', who: name, tab });
-  const input = fpanel.rename && el('input', { type: 'text', value: called(name), maxlength: 40, placeholder: name, 'aria-label': 'Ім\'я в програмі', spellcheck: 'false',
+  const input = fpanel.rename && el('input', { type: 'text', value: called(name), maxlength: 40, placeholder: siteName(name), 'aria-label': 'Ім\'я в програмі', spellcheck: 'false',
     onkeydown: (e) => { if (e.key !== 'Escape') return; e.stopPropagation(); fpanel.rename = false; e.target.remove(); drawFriends(); } });
   const title = input ? el('form', { class: 'fname', onsubmit: (e) => { e.preventDefault(); setAlias(name, input.value); } }, input, el('button', { class: 'main', type: 'submit' }, 'ОК'))
     : el('button', { class: 'fname', title: 'Змінити ім\'я в програмі', onclick: () => renameFriend(name) }, el('h2', {}, called(name)), el('span', { 'aria-hidden': 'true' }, '✎'));
   box.replaceChildren(
-    el('div', { class: 'fhead' }, face(name, 'big'), el('div', {}, title, el('small', {}, friendHint(name)), el('small', { class: 'sub' }, `Переглянуто ${of(SEEN).length}, у планах ${of(WILL).length}`), f.visit ? el('small', { class: 'sub' }, 'На сайті ' + f.visit.replace(` ${new Date().getFullYear()}`, ',')) : null), cross),
+    el('div', { class: 'fhead' }, face(name, 'big'), el('div', {}, title, called(name) === name ? null : el('small', {}, name), el('small', { class: 'sub' }, `Переглянуто ${of(SEEN).length}, у планах ${of(WILL).length}`), f.visit ? el('small', { class: 'sub' }, 'На сайті ' + f.visit.replace(` ${new Date().getFullYear()}`, ',')) : null), cross),
     state,
     ...(news.length ? [el('h3', {}, 'Нове'), ...news.map((x) => friendRow(x, NEWS[x.status], null, isNew(name, x)))] : []),
     el('h3', {}, 'Зараз дивиться'), ...(watch.length ? watch.slice(0, 6).map((x) => friendRow(x)) : [el('p', { class: 'sub' }, 'Зараз нічого.')]),
