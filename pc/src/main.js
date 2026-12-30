@@ -390,7 +390,7 @@ app.whenReady().then(() => {
   handle('friendSave', (name, f) => {
     if (!Array.isArray(f?.items)) return;
     store.friendSave(String(name).slice(0, 80), {
-      t: num(f.t), ts: num(f.ts), looked: num(f.looked), visit: String(f.visit || '').slice(0, 60),
+      real: String(f.real || '').slice(0, 80), alias: String(f.alias || '').slice(0, 40), t: num(f.t), ts: num(f.ts), looked: num(f.looked), visit: String(f.visit || '').slice(0, 60),
       avatar: String(f.avatar || '').startsWith(BASE + '/') ? String(f.avatar) : '',
       news: (Array.isArray(f.news) ? f.news : []).slice(0, 60).filter((x) => String(x?.url).startsWith(BASE + '/'))
         .map((x) => ({ t: num(x.t), id: num(x.id), title: String(x.title).slice(0, 300), url: String(x.url), poster: String(x.poster || ''), status: num(x.status) })),
