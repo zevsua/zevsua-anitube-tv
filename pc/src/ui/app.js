@@ -76,7 +76,7 @@ function draw() {
   if (here.scroll) requestAnimationFrame(() => { view.scrollTop = here.scroll; });
 }
 
-const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['pick', 'Що подивитися'], ['wheel', 'Колесо'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився'], ['friends', 'Друзі'], ['stats', 'Статистика']];
+const NAV = [['continue', 'Продовжити'], ['new', 'Новинки'], ['season', 'Сезони'], ['pick', 'Що подивитися'], ['wheel', 'Колесо'], ['watch', 'Переглядаю'], ['will', 'Заплановано'], ['seen', 'Подивився'], ['stats', 'Статистика']];
 function drawNav() {
   const count = (st) => Object.values(S.list).filter((x) => x.status === st).length;
   const fresh = Object.keys(S.fresh).reduce((n, id) => n + freshOf(id).length, 0);
@@ -85,11 +85,15 @@ function drawNav() {
       t, PAGE_OF[n] ? el('small', {}, n === 'watch' && fresh ? el('b', { title: 'Нові серії' }, `+${fresh}`) : null, count(PAGE_OF[n])) : null)));
   const b = $('#syncState');
   // the dot on the gear: green, everything is shared; red, something waits; no dot, nothing to share with
-  const bad = S.sync.error || siteError, on = S.sync.url || S.site.name;
+  // the projector is an extra: it counts only for those who turned it on
+  const tv = withProjector();
+  const bad = (tv && (S.sync.error || (!S.sync.url && 'Проектор ще не підключено'))) || siteError, on = (tv && S.sync.url) || S.site.name;
   b.className = 'gear' + (bad ? ' bad' : on ? ' on' : '');
   b.title = 'Налаштування' + (bad ? `. ${bad}` : on ? '. Синхронізовано' : '');
   b.setAttribute('aria-label', b.title);
+  drawFriends();
 }
+const withProjector = () => setting('projector', !!S.sync.url);
 
 // ---------------------------------------------------------------- cards
 
@@ -794,6 +798,16 @@ function settings() {
     drawNav();
     draw();
   };
+  /** acts at once, like the connection itself; the address is kept for the next time */
+  const projector = async (on) => {
+    S.settings.projector = on;
+    await api.setting('projector', on);
+    if (!on && S.sync.url) { S.settings.server = S.sync.url; await api.setting('server', S.sync.url); S = await api.connect(''); }
+    else if (on && !S.sync.url && setting('server', '')) S = await api.connect(setting('server', ''));
+    if (settingsToken !== myToken || !d.open) return;
+    settings();
+    drawNav();
+  };
   const syncNow = async () => {
     state.textContent = 'Синхронізую…';
     S = await api.sync();
@@ -814,8 +828,11 @@ function settings() {
   const scroll = d.open ? $('.dbody', d)?.scrollTop || 0 : 0;
   d.replaceChildren(el('div', { class: 'dhead' }, el('button', { class: 'cross', title: 'Закрити (Esc)', 'aria-label': 'Закрити', onclick: leaveSettings }, '×'), el('h1', {}, 'Налаштування')), el('div', { class: 'dbody' },
     ...accountBlock(myToken),
-    el('h2', { style: 'margin-top:22px' }, 'Синхронізація з проектором'), state,
-    s.url && s.old ? el('p', { class: 'warn' }, 'На сервері стара версія. Позначки опенінгів і кнопка «На проектор» запрацюють, коли його оновиш.') : '',
+    el('h2', { style: 'margin-top:22px' }, 'Проектор'),
+    el('label', { class: 'row' }, el('span', { style: 'flex:1' }, 'Синхронізувати з проектором', el('small', { class: 'muted', style: 'display:block' }, 'Лише якщо в тебе є проектор з AniTube і домашній сервер')),
+      el('input', { type: 'checkbox', id: 'tv', checked: withProjector(), onchange: (e) => projector(e.target.checked) })),
+    withProjector() ? el('div', {}, state,
+    s.url && s.old ? el('p', { class: 'warn' }, 'На сервері стара версія. Позначки опенінгів і кнопка «На проектор» запрацюють, коли його оновиш.') : null,
     el('div', { class: 'row' }, address, el('button', { class: 'main', onclick: () => address.value.trim() && connect(address.value) }, 'Підключити')),
     el('div', { class: 'row' },
       el('div', { class: 'btns' },
@@ -827,8 +844,7 @@ function settings() {
             if (u) connect(u); else state.textContent = 'Сервер не знайдено. Введи його адресу вручну.';
           }
         }, 'Знайти сервер'),
-        s.url ? el('button', { onclick: syncNow }, 'Синхронізувати') : null),
-      s.url ? el('button', { onclick: () => connect('') }, 'Вимкнути') : null),
+        s.url ? el('button', { onclick: syncNow }, 'Синхронізувати') : null))) : '',
     el('h2', { style: 'margin-top:22px' }, 'Перегляд'),
     check('autoNext', true, 'Вмикати наступну серію самостійно'),
     check('own', true, 'Власний плеєр без реклами для Ashdi'),
@@ -935,7 +951,7 @@ const siteSync = (first = '') => (S.site.name || first) && inTurn(async () => {
     await siteDone(e);
     if (first) throw e;
   }
-  if (!P && PAGE_OF[here.name]) { here.scroll = view.scrollTop; draw(); }
+  if (first) repaint(); else if (!P && PAGE_OF[here.name]) { here.scroll = view.scrollTop; draw(); }
 });
 const accountText = () => (siteError ? `${siteError}.${S.site.waiting ? ` Чекає змін: ${S.site.waiting}, передам пізніше.` : ''}`
   : `Списки однакові з сайтом${S.site.last ? ', перевірено о ' + new Date(S.site.last).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) : ''}.`);
@@ -1149,7 +1165,7 @@ document.addEventListener('keydown', (e) => {
   }
   if ((e.ctrlKey && e.code === 'KeyF') || (e.key === '/' && e.target.tagName !== 'INPUT')) { e.preventDefault(); $('#search').select(); }
   else if (e.altKey && e.key === 'ArrowLeft') back();
-  else if (e.key === 'Escape') { if (e.target === $('#search')) view.focus(); else back(); }
+  else if (e.key === 'Escape') { if (e.target === $('#search')) view.focus(); else if ($('#friends').contains(e.target)) closeFriends(); else back(); }
 });
 document.addEventListener('mouseup', (e) => { if (e.button === 3) { e.preventDefault(); back(); } });
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#menu')) closeMenu(); });
@@ -1203,7 +1219,7 @@ $('#searchForm').onsubmit = (e) => {
   draw();
   siteSync();
   setTimeout(() => checkFresh(), 15000);
-  loadFriends().then(() => { if (Object.keys(F).length && ['new', 'continue'].includes(here.name)) draw(); });
+  loadFriends().then(() => { if (!Object.keys(F).length) return; drawFriends(); if (['new', 'continue'].includes(here.name)) draw(); });
   setTimeout(() => refreshFriends(), 40000);
   setInterval(() => refreshFriends(), 20 * 60000);
   setInterval(() => siteSync(), 10 * 60000);

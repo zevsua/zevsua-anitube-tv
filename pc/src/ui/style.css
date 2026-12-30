@@ -247,8 +247,54 @@ button.wt { background: none; text-align: left; padding: 4px 0; } button.wt:hove
 /* friends */
 #nav { overflow-y: auto; } #nav button { flex: none; }
 .frs { position: absolute; right: 7px; bottom: 11px; display: flex; gap: 3px; }
+.face { position: relative; width: 48px; height: 48px; flex: none; border-radius: 50%; overflow: hidden; display: grid; place-items: center; font: 700 19px "Segoe UI", sans-serif; color: #14161c; background: var(--face); }
+.face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--card); }
+.face.big { width: 60px; height: 60px; font-size: 25px; } .face.mini { width: 24px; height: 24px; font-size: 12px; }
+.frs .face { width: 28px; height: 28px; font-size: 13px; border: 2px solid #6ea8f0; box-shadow: 0 0 0 2px rgba(12, 13, 18, .85); } .frs .face.s3 { border-color: var(--accent); } .frs .face.s4 { border-color: var(--ok); }
+.gold { color: #ffc873; } #peek .facts { color: var(--dim); font-size: 13.5px; }
+#peek p { margin: 0; font-size: 14px; color: #cfd4df; display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* settings: the head and the bottom stay, the middle scrolls */
+#dialog { padding: 0; overflow: hidden; } #dialog[open] { display: flex; flex-direction: column; }
+.dhead { display: flex; align-items: center; gap: 12px; padding: 14px 20px 12px 14px; border-bottom: 1px solid var(--line); flex: none; } .dhead h1 { font-size: 20px; }
+.cross { background: none; font-size: 26px; line-height: 1; width: 40px; height: 40px; padding: 0 0 3px; }
+.dbody { padding: 18px 24px 22px; overflow-y: auto; flex: 1; }
+#dialog .end { margin: 0; padding: 12px 24px; border-top: 1px solid var(--line); flex: none; }
+#ask { width: min(430px, 90vw); } #ask .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* friends */
+#nav { overflow-y: auto; } #nav button { flex: none; }
+.frs { position: absolute; right: 7px; bottom: 11px; display: flex; gap: 3px; }
 .frs i { width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center; font: 650 13px "Segoe UI", sans-serif; color: #fff; background: #2b5fa8; border: 2px solid rgba(12, 13, 18, .9); }
 .frs i.s3 { background: #b26a00; } .frs i.s4 { background: #2c7a3d; }
 .gold { color: #ffc873; margin: 0; }
 .fadd { display: flex; gap: 8px; } .fadd input { width: 230px; background: var(--card); border: 1px solid transparent; border-radius: 8px; padding: 7px 12px; } .fadd input:focus { border-color: var(--accent); outline: none; }
 .ftabs { margin: 0 0 18px; } .ftabs button { font-size: 15px; }
+
+/* the strip of friends on the right */
+#friends { position: relative; flex: none; display: flex; }
+#frail { width: 76px; box-sizing: border-box; background: var(--side); padding: 16px 0; display: flex; flex-direction: column; align-items: center; gap: 13px; overflow-y: auto; overflow-x: hidden; }
+#frail::-webkit-scrollbar { width: 0; }
+#frail button { position: relative; flex: none; padding: 0; background: none; border-radius: 50%; }
+.fico { width: 52px; height: 44px; display: grid; place-items: center; } .fico svg { width: 27px; height: 27px; fill: none; stroke: var(--dim); stroke-width: 1.9; stroke-linecap: round; } .fico:hover svg, .fico[aria-pressed=true] svg { stroke: var(--ink); }
+#frail .fico { border-radius: 10px; } #frail .fico:hover { background: var(--card); } #frail .fico[aria-pressed=true] { background: var(--card); }
+.fface { width: 56px; height: 56px; display: grid; place-items: center; box-shadow: inset 0 0 0 3px transparent; } .fface:hover { box-shadow: inset 0 0 0 3px #596073; } #frail .fface[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--accent); }
+.fface .face { width: 46px; height: 46px; }
+#frail b { position: absolute; right: -4px; top: -3px; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 11px; display: grid; place-items: center; background: var(--accent); color: #1a1408; font-size: 12.5px; font-weight: 700; border: 2px solid var(--side); }
+#frail .fplus { width: 46px; height: 46px; border: 2px dashed #596073; color: var(--dim); font-size: 23px; line-height: 1; } #frail .fplus:hover, #frail .fplus[aria-pressed=true] { color: var(--ink); border-color: var(--dim); }
+#fpanel { width: 340px; box-sizing: border-box; overflow-y: auto; background: #1a1d26; padding: 18px 18px 26px; display: flex; flex-direction: column; gap: 8px; animation: fopen .18s ease-out; }
+@keyframes fopen { from { width: 0; opacity: .3; } }
+#fpanel > * { flex: none; } #fpanel h2 { font-size: 20px; overflow-wrap: anywhere; } #fpanel h3 { margin: 14px 0 2px; font-size: 14px; font-weight: 600; color: var(--dim); } #fpanel p { margin: 0; } #fpanel p:empty { display: none; }
+#fpanel > button:not(.main) { background: #252a36; } #fpanel > button { min-height: 42px; margin-top: 8px; }
+.fhead { display: flex; align-items: center; gap: 14px; } .fhead > div { flex: 1; display: flex; flex-direction: column; gap: 1px; } .fhead > h2 { flex: 1; } .fhead .cross { align-self: flex-start; margin: -8px -10px 0 -14px; } .fhead small { font-size: 13px; }
+.frow { display: flex; gap: 13px; align-items: center; text-align: left; padding: 7px 8px; background: none; } .frow:hover { background: #252a36; } #fpanel > .frow { margin-top: 0; } #fpanel > .frow.new { background: #40351a; }
+.fpic { position: relative; width: 48px; height: 70px; flex: none; border-radius: 6px; background: var(--card); } .fpic img { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; display: block; }
+.fpic > .face { position: absolute; left: -6px; bottom: -4px; box-shadow: 0 0 0 3px #1a1d26; } .fpic > .face img { border-radius: 50%; }
+.ftext { display: flex; flex-direction: column; gap: 2px; } .ftext b { font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .ftext small { font-size: 13px; color: var(--dim); } .ftext .gold { color: #ffc873; }
+.fboth { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .fboth button { padding: 0; border-radius: 7px; overflow: hidden; aspect-ratio: 2/3; font-size: 12px; } .fboth img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#fpanel .fadd input { flex: 1; width: auto; }
+.chips .face.mini { display: inline-grid; vertical-align: -7px; margin: -4px 8px -4px -4px; }
+/* no room for one more column: the panel lies over the page */
+@media (max-width: 1240px) { #fpanel { position: absolute; right: 76px; top: 0; bottom: 0; z-index: 4; box-shadow: -18px 0 50px rgba(0, 0, 0, .55); } }
+@media (prefers-reduced-motion: reduce) { #fpanel { animation: none; } }
+body.fs #friends { display: none; }

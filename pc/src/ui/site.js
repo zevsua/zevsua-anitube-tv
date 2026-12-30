@@ -123,6 +123,23 @@ const Site = (() => {
     const m = /new\s+MyLists\(\s*(["'])([\d/|]*)\1/.exec(html);
     return { name: userName(html), count: m ? m[2].split('|').filter((x) => /^\d+\/[234]$/.test(x)).length : 0 };
   };
+  // the little profile window of the site: the picture and the last visit. The site wants the number of the session with it
+  let session = '';
+  async function profile(name) {
+    for (let again = 0; again < 2; again++) {
+      if (!session) session = (/dle_login_hash\s*=\s*'([^']*)'/.exec(await page('/')) || [])[1] || '';
+      const html = await page('/engine/ajax/controller.php?' + new URLSearchParams({ mod: 'profile', name, skin: 'AniTubenew', user_hash: session }), null, true);
+      const doc = parse(html);
+      if (doc.querySelector('.pp-card')) {
+        const src = doc.querySelector('.pp-ava img')?.getAttribute('src') || '';
+        const visit = [...doc.querySelectorAll('.pp-stats li')].find((x) => /візит/i.test(x.textContent));
+        return { name: text(doc.querySelector('.pp-name')) || name, avatar: /noavatar/.test(src) || !src ? '' : abs(src), visit: text(visit?.querySelector('b')) };
+      }
+      if (/не знайдено/.test(html)) return null;
+      session = ''; // an old session: once more with a new number
+    }
+    throw new Error('Сайт не показав профіль');
+  }
   const KINDS = { watch: 3, will: 2, seen: 4 };
 
   /** everything in the lists of the account; any failure fails the whole reading */
@@ -231,5 +248,5 @@ const Site = (() => {
     return m ? m[1] : name.trim();
   }
 
-  return { brief, GENRES, browse, userName, whoAmI, lists, send, series, init: (b, p) => { base = b; page = p; }, list, latest, season, search, details, playlists, describe, seasons, short, parse };
+  return { profile, brief, GENRES, browse, userName, whoAmI, lists, send, series, init: (b, p) => { base = b; page = p; }, list, latest, season, search, details, playlists, describe, seasons, short, parse };
 })();
