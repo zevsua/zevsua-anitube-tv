@@ -139,7 +139,7 @@ dialog .end { display: flex; justify-content: space-between; align-items: center
 .seekBox { position: relative; flex: 1; display: flex; }
 .own input[type=range] { appearance: none; background: none; margin: 0; height: 22px; cursor: pointer; }
 .seek { width: 100%; }
-.vol { width: 110px; }
+.vol { width: 150px; } .volText { min-width: 46px; font-size: 14px; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .85); }
 .own input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--accent) var(--p, 0%), rgba(255, 255, 255, .55) var(--p, 0%) var(--b, 0%), rgba(255, 255, 255, .25) var(--b, 0%)); }
 .own .seek:hover::-webkit-slider-runnable-track { height: 8px; }
 .own input[type=range]::-webkit-slider-thumb { appearance: none; width: 15px; height: 15px; border-radius: 50%; background: var(--accent); margin-top: -5px; }
@@ -272,8 +272,8 @@ button.wt { background: none; text-align: left; padding: 4px 0; } button.wt:hove
 .ftabs { margin: 0 0 18px; } .ftabs button { font-size: 15px; }
 
 /* the strip of friends on the right */
-#friends { position: relative; flex: none; display: flex; }
-#frail { width: 76px; box-sizing: border-box; background: var(--side); padding: 16px 0; display: flex; flex-direction: column; align-items: center; gap: 13px; overflow-y: auto; overflow-x: hidden; }
+#friends { position: relative; z-index: 4; flex: none; display: flex; }
+#frail { position: relative; z-index: 1; width: 76px; box-sizing: border-box; background: var(--side); padding: 16px 0; display: flex; flex-direction: column; align-items: center; gap: 13px; overflow-y: auto; overflow-x: hidden; }
 #frail::-webkit-scrollbar { width: 0; }
 #frail button { position: relative; flex: none; padding: 0; background: none; border-radius: 50%; }
 .fico { width: 52px; height: 44px; display: grid; place-items: center; } .fico svg { width: 27px; height: 27px; fill: none; stroke: var(--dim); stroke-width: 1.9; stroke-linecap: round; } .fico:hover svg, .fico[aria-pressed=true] svg { stroke: var(--ink); }
@@ -282,8 +282,10 @@ button.wt { background: none; text-align: left; padding: 4px 0; } button.wt:hove
 .fface .face { width: 46px; height: 46px; }
 #frail b { position: absolute; right: -4px; top: -3px; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 11px; display: grid; place-items: center; background: var(--accent); color: #1a1408; font-size: 12.5px; font-weight: 700; border: 2px solid var(--side); }
 #frail .fplus { width: 46px; height: 46px; border: 2px dashed #596073; color: var(--dim); font-size: 23px; line-height: 1; } #frail .fplus:hover, #frail .fplus[aria-pressed=true] { color: var(--ink); border-color: var(--dim); }
-#fpanel { width: 340px; box-sizing: border-box; overflow-y: auto; background: #1a1d26; padding: 18px 18px 26px; display: flex; flex-direction: column; gap: 8px; animation: fopen .18s ease-out; }
-@keyframes fopen { from { width: 0; opacity: .3; } }
+#fpanel { position: absolute; right: 76px; top: 0; bottom: 0; width: 340px; box-sizing: border-box; overflow-y: auto; background: #1a1d26; padding: 18px 18px 26px; display: flex; flex-direction: column; gap: 8px;
+  transform: translateX(100%); visibility: hidden; will-change: transform; transition: transform .24s cubic-bezier(.3, 0, .1, 1), visibility 0s .24s; }
+#fpanel.open { transform: none; visibility: visible; transition: transform .24s cubic-bezier(.1, .7, .2, 1); box-shadow: -14px 0 40px rgba(0, 0, 0, .45); }
+.fface.busy::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .15); border-top-color: var(--accent); animation: spin 1s linear infinite; }
 #fpanel > * { flex: none; } #fpanel h2 { font-size: 20px; overflow-wrap: anywhere; } #fpanel h3 { margin: 14px 0 2px; font-size: 14px; font-weight: 600; color: var(--dim); } #fpanel p { margin: 0; } #fpanel p:empty { display: none; }
 #fpanel > button:not(.main) { background: #252a36; } #fpanel > button { min-height: 42px; margin-top: 8px; }
 .fhead { display: flex; align-items: center; gap: 14px; } .fhead > div { flex: 1; display: flex; flex-direction: column; gap: 1px; } .fhead > h2 { flex: 1; } .fhead .cross { align-self: flex-start; margin: -8px -10px 0 -14px; } .fhead small { font-size: 13px; }
@@ -294,7 +296,5 @@ button.wt { background: none; text-align: left; padding: 4px 0; } button.wt:hove
 .fboth { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .fboth button { padding: 0; border-radius: 7px; overflow: hidden; aspect-ratio: 2/3; font-size: 12px; } .fboth img { width: 100%; height: 100%; object-fit: cover; display: block; }
 #fpanel .fadd input { flex: 1; width: auto; }
 .chips .face.mini { display: inline-grid; vertical-align: -7px; margin: -4px 8px -4px -4px; }
-/* no room for one more column: the panel lies over the page */
-@media (max-width: 1240px) { #fpanel { position: absolute; right: 76px; top: 0; bottom: 0; z-index: 4; box-shadow: -18px 0 50px rgba(0, 0, 0, .55); } }
-@media (prefers-reduced-motion: reduce) { #fpanel { animation: none; } }
+
 body.fs #friends { display: none; }

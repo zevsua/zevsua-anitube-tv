@@ -10,7 +10,8 @@ function ownPlayer(stage, stream, opt) {
   const total = el('span', { class: 'time' }, '0:00');
   const bar = el('input', { type: 'range', class: 'seek', min: 0, max: 1000, value: 0, step: 'any', 'aria-label': 'Перемотка' });
   const hint = el('div', { class: 'hint', hidden: true }, el('span'));
-  const vol = el('input', { type: 'range', class: 'vol', min: 0, max: 1, step: 0.05, 'aria-label': 'Гучність' });
+  const vol = el('input', { type: 'range', class: 'vol', min: 0, max: 1, step: 0.01, 'aria-label': 'Гучність' });
+  const volText = el('span', { class: 'volText' });
   const button = (icon, label, f, extra = {}) => el('button', { class: 'ico', title: label, 'aria-label': label, onclick: (e) => { f(e); e.currentTarget?.blur(); }, ...extra }, icon);
   const bPlay = button('', 'Пауза (пробіл)', () => toggle());
   const bMute = button('', 'Звук (M)', () => { video.muted = !video.muted; });
@@ -20,7 +21,7 @@ function ownPlayer(stage, stream, opt) {
   const bFull = button('', 'На весь екран (F)', () => api.fullscreen());
   const controls = el('div', { class: 'controls' },
     el('div', { class: 'line' }, time, el('div', { class: 'seekBox' }, bar, hint), total),
-    el('div', { class: 'line' }, bPlay, bMute, vol, el('span', { class: 'gap' }), bRate, bSubs, bQual, bFull));
+    el('div', { class: 'line' }, bPlay, bMute, vol, volText, el('span', { class: 'gap' }), bRate, bSubs, bQual, bFull));
   const box = el('div', { class: 'own' }, video, spinner, controls);
   stage.replaceChildren(box);
 
@@ -282,7 +283,7 @@ function ownPlayer(stage, stream, opt) {
   const saveVolume = () => {
     clearTimeout(volTimer);
     volTimer = null;
-    if (!video.muted) opt.onChange('volume', Math.round(video.volume * 100) / 100);
+    if (!video.muted) opt.onChange('volume', Math.round(video.volume * 1e5) / 1e5);
   };
   function draw() {
     const d = dur();
@@ -299,7 +300,8 @@ function ownPlayer(stage, stream, opt) {
     bPlay.setAttribute('aria-label', playLabel);
     setIcon(bMute, video.muted || !video.volume ? 'mute' : 'sound');
     bRate.textContent = String(video.playbackRate).replace('.', ',') + '×';
-    vol.value = video.muted ? 0 : video.volume;
+    vol.value = video.muted ? 0 : Loud.at(video.volume);
+    volText.textContent = Math.round(vol.value * 100) + '%';
     vol.style.setProperty('--p', vol.value * 100 + '%');
   }
   let last = 0;
@@ -325,17 +327,16 @@ function ownPlayer(stage, stream, opt) {
     if (dur()) preview.at(k * dur());
   });
   bar.addEventListener('mouseleave', () => { hint.hidden = true; preview.stop(); });
-  vol.addEventListener('input', () => { video.muted = false; video.volume = Number(vol.value); });
+  vol.addEventListener('input', () => { video.muted = false; video.volume = Loud.volume(Number(vol.value)); });
   vol.addEventListener('change', () => { saveVolume(); vol.blur(); });
 
-  // wheel adjusts volume by 5%
+  // the wheel changes the volume
   box.addEventListener('wheel', (e) => {
     if (e.target.closest('.controls')) return;
     e.preventDefault();
     video.muted = false;
-    const step = e.deltaY < 0 ? 0.05 : -0.05;
-    video.volume = Math.min(1, Math.max(0, Math.round((video.volume + step) * 100) / 100));
-    toast(`Гучність ${Math.round(video.volume * 100)}%`);
+    video.volume = Loud.step(video.volume, e.deltaY < 0 ? 1 : -1);
+    toast(Loud.text(video.volume));
     wake();
   }, { passive: false });
 
@@ -393,7 +394,7 @@ function ownPlayer(stage, stream, opt) {
       else if (name === 'play') await video.play().catch(() => {});
       else if (name === 'pause') video.pause();
       else if (name === 'rate') video.playbackRate = clampRate(x);
-      else if (name === 'volume') { video.muted = false; video.volume = Math.min(1, Math.max(0, video.volume + x)); toast(`Гучність ${Math.round(video.volume * 100)}%`); }
+      else if (name === 'volume') { video.muted = false; video.volume = Loud.step(video.volume, x); toast(Loud.text(video.volume)); }
       else if (name === 'mute') { video.muted = !video.muted; toast(video.muted ? 'Без звуку' : 'Звук увімкнено'); }
       else if (name === 'pip') { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await video.requestPictureInPicture().catch(() => {}); }
       wake();

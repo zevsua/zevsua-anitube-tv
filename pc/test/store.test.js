@@ -171,3 +171,11 @@ test('колесо', () => {
   for (let i = 0; i < N; i++) { let left = items; while (left.length > 1) { const x = W.pick(W.sectors(left, true, true), W.random()).x; left = left.filter((y) => y !== x); } wins[left[0].id]++; }
   for (const x of items) near(wins[x.id] / N, W.chances(items, true).get(x.id), 0.006);
 });
+
+test('гучність', () => {
+  const { Loud } = require('../src/ui/hash'), pct = (v) => Math.round(Loud.at(v) * 100);
+  let v = 1; const down = []; for (let i = 0; i < 40 && v > 0; i++) down.push(pct(v = Loud.step(v, -1)));
+  assert.deepEqual(down.slice(0, 3), [95, 90, 85]); assert.deepEqual(down.slice(-12), [15, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]); assert.equal(v, 0);
+  assert.deepEqual([0, 0.01, 0.09, 0.1, 0.12, 0.98].map((p) => pct(Loud.step(Loud.volume(p), 1))), [1, 2, 10, 15, 17, 100]);
+  assert.ok(Loud.volume(0.05) < 0.003); // quiet is really quiet
+});
