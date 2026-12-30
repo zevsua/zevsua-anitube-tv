@@ -82,12 +82,13 @@ function drawNav() {
   const fresh = Object.keys(S.fresh).reduce((n, id) => n + freshOf(id).length, 0);
   $('#nav').replaceChildren(
     ...NAV.map(([n, t]) => el('button', { 'aria-current': here.name === n ? 'page' : null, onclick: () => { if (here.name !== n) go({ name: n }); } },
-      t, PAGE_OF[n] ? el('small', {}, n === 'watch' && fresh ? el('b', { title: 'Нові серії' }, `+${fresh}`) : null, count(PAGE_OF[n])) : null)),
-    el('button', { onclick: settings }, 'Налаштування'));
+      t, PAGE_OF[n] ? el('small', {}, n === 'watch' && fresh ? el('b', { title: 'Нові серії' }, `+${fresh}`) : null, count(PAGE_OF[n])) : null)));
   const b = $('#syncState');
-  b.className = 'sync' + (!S.sync.url ? '' : S.sync.error ? ' bad' : ' on');
-  const wait = S.sync.waiting > 0 ? ` (${S.sync.waiting})` : '';
-  b.querySelector('span').textContent = !S.sync.url ? 'Синхронізацію вимкнено' : (S.sync.error || 'Синхронізовано') + wait;
+  // the dot on the gear: green, everything is shared; red, something waits; no dot, nothing to share with
+  const bad = S.sync.error || siteError, on = S.sync.url || S.site.name;
+  b.className = 'gear' + (bad ? ' bad' : on ? ' on' : '');
+  b.title = 'Налаштування' + (bad ? `. ${bad}` : on ? '. Синхронізовано' : '');
+  b.setAttribute('aria-label', b.title);
 }
 
 // ---------------------------------------------------------------- cards
