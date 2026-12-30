@@ -301,3 +301,6 @@ body.fs #friends { display: none; }
 
 .fname { display: flex; gap: 8px; align-items: baseline; padding: 0; background: none; text-align: left; } button.fname:hover { background: none; } button.fname span { color: var(--dim); font-size: 16px; } button.fname:hover span { color: var(--accent); }
 form.fname { align-items: stretch; } form.fname input { flex: 1; background: var(--card); border: 1px solid var(--accent); border-radius: 8px; padding: 5px 9px; font-size: 17px; outline: none; } form.fname button { padding: 5px 11px; }
+
+.skipOp { position: absolute; right: 28px; bottom: 118px; z-index: 5; padding: 12px 20px; font-size: 16px; font-weight: 600; background: rgba(20, 22, 29, .88); border: 1px solid rgba(255, 255, 255, .35); }
+.skipOp:hover { background: var(--accent); color: #14161d; }
