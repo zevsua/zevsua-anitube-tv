@@ -171,7 +171,7 @@ class Store {
       }
     }
     if (isObj(raw.settings)) {
-      for (const k of ['skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate']) {
+      for (const k of ['skip', 'step', 'autoNext', 'rail', 'own', 'findOp', 'volume', 'quality', 'subs', 'rate']) {
         if (raw.settings[k] !== undefined && this.data.settings[k] === undefined) this.data.settings[k] = raw.settings[k];
       }
     }

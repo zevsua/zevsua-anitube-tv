@@ -494,6 +494,10 @@ async function play(source, index, at) {
   P.opened = Date.now();
   P.skipped = false;
   P.markFrom = null;
+  P.op = null; // the opening of this very episode, found by the sound
+  P.heard = false; // the search is over
+  P.ahead = false;
+  clearTimeout(P.listen);
   P.token = {}; // changes with every opened episode
   const e = cur(), saved = progressOf(e.h);
   P.at = at ?? (saved && isStarted(e.h) && saved.pos < saved.dur - 60000 ? saved.pos / 1000 : 0);
@@ -528,6 +532,8 @@ async function play(source, index, at) {
     w.setAttribute('src', e.iframe);
     $('.stage').replaceChildren(w);
   }
+  $('.stage').append(el('button', { class: 'skipOp', hidden: true, onclick: (ev) => { ev.currentTarget.blur(); if (ev.currentTarget.dataset.back) backToOpening(); else skip(); } }));
+  if (P.own && setting('findOp', 'auto') !== 'off') P.listen = setTimeout(() => { if (P === now && P.token === token) listen(index); }, 3000); // the video itself comes first
   P.opened = Date.now();
   P.item.id && await api.source(P.item.id, P.d.sources[source].id);
   await api.history(P.item, e.name, e.iframe);
@@ -535,6 +541,33 @@ async function play(source, index, at) {
   drawRail();
   clearInterval(P.timer);
   P.timer = setInterval(tick, 1000);
+}
+
+/** Look for the opening of an episode by its sound; the result of the one on the screen goes to P.op. */
+async function listen(index) {
+  const now = P, token = P.token, episodes = P.d.sources[P.source].episodes, here = index === P.index;
+  if (episodes.length < 2 || !episodes[index]) return;
+  try {
+    const o = await Openings.search(P.item.id || P.item.url, episodes, index);
+    if (here && P === now && P.token === token && !P.op) { P.op = o; P.heard = true; }
+  } catch (_) {} // no sound: the marks made by hand stay in force
+}
+/** Where the opening is in this episode: {a, b, auto}. What was heard is truer than the marks, which are the same for all the episodes. */
+function opening() {
+  if (P.op) return { a: P.op.from, b: P.op.to, auto: setting('findOp', 'auto') === 'auto' };
+  return P.heard ? null : S.opening[P.item.id];
+}
+function skipButton(text, back = false) {
+  const b = $('.skipOp');
+  if (!b) return;
+  b.hidden = !text;
+  if (text) { b.textContent = text; if (back) b.dataset.back = 1; else delete b.dataset.back; }
+}
+async function backToOpening() {
+  P.backUntil = 0;
+  skipButton('');
+  const o = opening();
+  if (o) { P.last = (await command('seekTo', o.a)) || P.last; P.settle = 0; }
 }
 
 function drawRail() {
@@ -592,12 +625,17 @@ async function tick() {
       if (Math.abs(v.pos - P.at) > 15) { await command('seekTo', P.at); return; }
     }
     P.last = v;
-    const o = S.opening[P.item.id];
+    const o = opening(), inside = o && v.pos >= o.a && v.pos < o.b - 3;
     if (o?.auto && !P.skipped && P.markFrom == null && P.settle <= 0 && !v.paused && v.pos >= o.a && v.pos < o.b - 3 && v.dur > o.b + 60) {
       P.skipped = true; // once per episode: whoever goes back wants to see it
       P.last = (await command('seekTo', o.b)) || P.last;
+      P.backUntil = Date.now() + 8000;
+      skipButton('Повернути опенінг', true);
       return toast('Опенінг пропущено');
     }
+    if (!(P.backUntil > Date.now())) skipButton(inside && P.markFrom == null ? 'Пропустити опенінг' : '');
+    // the next one beforehand: its opening may be in the very first seconds
+    if (P.heard && !P.ahead && v.pos > v.dur / 2) { P.ahead = true; listen(P.index + 1); }
     $('#pInfo').textContent = v.h ? Math.max(v.h, Math.round(v.w * 9 / 16)) + 'p' : '';
     $('#pRate').textContent = String(v.rate).replace('.', ',') + '×';
     if (++P.t % 5 === 0 && !v.paused) await api.progress(ep.iframe, v.pos * 1000, v.dur * 1000);
@@ -620,6 +658,8 @@ async function closePlayer() {
   const p = P;
   await saveNow();
   clearInterval(p.timer);
+  clearTimeout(p.listen);
+  Openings.stop();
   p.own?.destroy();
   P = null;
   clearMediaSession();
@@ -645,11 +685,11 @@ async function jump(sec) {
 }
 /** Inside the marked opening: to its end. Otherwise forward by its length. */
 async function skip() {
-  const o = S.opening[P.item.id], pos = P.last?.pos;
+  const o = opening(), pos = P.last?.pos;
   P.skipped = true;
   if (!o || !(pos >= o.a - 5 && pos < o.b - 1)) return jump(o ? o.b - o.a : setting('skip', 85));
   const v = await command('seekTo', o.b);
-  if (v) { if (P) { P.last = v; P.settle = 0; } toast('Опенінг пропущено'); }
+  if (v) { if (P) { P.last = v; P.settle = 0; } skipButton(''); toast('Опенінг пропущено'); }
 }
 async function setOpening(o) {
   if (!P?.item.id) return;
@@ -670,12 +710,17 @@ async function markOpening() {
   if (pos - a > 300) { P.markFrom = pos; return toast(`Більше 5 хвилин, тож почав спочатку: ${clock(pos)}`); }
   P.markFrom = null;
   P.skipped = true;
+  if (P.own) { P.op = { from: a, to: pos }; P.heard = true; Openings.tell(cur().iframe, a, pos); }
   await setOpening({ a, b: pos, auto: true });
   toast(`Запам'ятав: ${clock(a)}–${clock(pos)}. Далі пропускатиму сам`);
 }
 function openingMenu(e) {
   const b = e.currentTarget.getBoundingClientRect(), o = S.opening[P.item.id];
   const items = [];
+  if (P.own && setting('findOp', 'auto') !== 'off' && P.d.sources[P.source].episodes.length > 1) {
+    if (P.op) items.push([`У цій серії: ${clock(P.op.from)}–${clock(P.op.to)}. До початку`, () => { P.skipped = true; backToOpening(); }]);
+    else items.push([P.heard ? 'За звуком у цій серії не знайдено' : 'Шукаю за звуком…', () => {}]);
+  }
   if (P.markFrom != null) items.push([`Закінчується тут (почався о ${clock(P.markFrom)})`, markOpening], ['Скасувати позначку', () => { P.markFrom = null; }]);
   else items.push([o ? 'Позначити заново: починається тут' : 'Починається тут', markOpening]);
   if (o) {
@@ -854,6 +899,9 @@ function settings() {
     el('h2', { style: 'margin-top:22px' }, 'Перегляд'),
     check('autoNext', true, 'Вмикати наступну серію самостійно'),
     check('own', true, 'Власний плеєр без реклами для Ashdi'),
+    el('label', { class: 'row' }, el('span', { style: 'flex:1' }, 'Опенінг', el('small', { class: 'muted', style: 'display:block' }, 'Програма порівнює звук двох серій. Лише у власному плеєрі')),
+      el('select', { id: 'findOp', onchange: (e) => change('findOp', e.target.value, 'auto') }, [['auto', 'Пропускати самостійно'], ['button', 'Показувати кнопку'], ['off', 'Не шукати']]
+        .map(([k, t]) => el('option', { value: k, selected: wanted('findOp', 'auto') === k }, t)))),
     number('skip', 85, 10, 300, 'Довжина опенінгу, с'), number('step', 10, 1, 120, 'Крок перемотки, с'),
     el('h2', { style: 'margin-top:22px' }, 'Нові серії'),
     check('notify', true, 'Сповіщати про нові серії з «Переглядаю»'),

@@ -411,9 +411,10 @@ app.whenReady().then(() => {
       if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] });
       return;
     }
-    const allowed = ['notify', 'projector', 'server', 'skip', 'step', 'autoNext', 'rail', 'own', 'volume', 'quality', 'subs', 'rate'];
+    const allowed = ['notify', 'projector', 'server', 'skip', 'step', 'autoNext', 'rail', 'own', 'findOp', 'volume', 'quality', 'subs', 'rate'];
     if (!allowed.includes(k)) return;
-    if (k === 'rate') v = clamp(v, 0.25, 3, 1);
+    if (k === 'findOp') v = ['auto', 'button', 'off'].includes(v) ? v : 'auto';
+    else if (k === 'rate') v = clamp(v, 0.25, 3, 1);
     else if (k === 'skip') v = Math.round(clamp(v, 10, 300, 85));
     else if (k === 'step') v = Math.round(clamp(v, 1, 120, 10));
     else if (k === 'volume') v = Math.round(clamp(v, 0, 1, 1) * 1e5) / 1e5;
