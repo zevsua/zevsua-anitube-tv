@@ -295,6 +295,9 @@ button.wt { background: none; text-align: left; padding: 4px 0; } button.wt:hove
 .ftext { display: flex; flex-direction: column; gap: 2px; } .ftext b { font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .ftext small { font-size: 13px; color: var(--dim); } .ftext .gold { color: #ffc873; }
 .fboth { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .fboth button { padding: 0; border-radius: 7px; overflow: hidden; aspect-ratio: 2/3; font-size: 12px; } .fboth img { width: 100%; height: 100%; object-fit: cover; display: block; }
 #fpanel .fadd input { flex: 1; width: auto; }
-.chips .face.mini { display: inline-grid; vertical-align: -7px; margin: -4px 8px -4px -4px; }
+.chips button:has(> .face) { display: flex; align-items: center; gap: 8px; } .chips .face.mini { margin: -4px 0 -4px -4px; }
 
 body.fs #friends { display: none; }
+
+.fname { display: flex; gap: 8px; align-items: baseline; padding: 0; background: none; text-align: left; } button.fname:hover { background: none; } button.fname span { color: var(--dim); font-size: 16px; } button.fname:hover span { color: var(--accent); }
+form.fname { align-items: stretch; } form.fname input { flex: 1; background: var(--card); border: 1px solid var(--accent); border-radius: 8px; padding: 5px 9px; font-size: 17px; outline: none; } form.fname button { padding: 5px 11px; }
