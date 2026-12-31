@@ -6,14 +6,14 @@ const SLOW = /^\/mylists\/[^/]+\/\w+\/page\/|[?&]mod=profile\b/; // long lists a
 
 class Polite {
   /** gap: ms between two slow pages; most: pages a minute altogether */
-  constructor({ gap = 1000, most = 50, now = Date.now, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-    Object.assign(this, { gap, most, now, wait, until: 0, level: 0, strikes: 0, times: [], line: Promise.resolve(), last: 0 });
+  constructor({ gap = 1000, most = 50, who = 'Сайт не пускає з твоєї інтернет-адреси', now = Date.now, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+    Object.assign(this, { gap, most, who, now, wait, until: 0, level: 0, strikes: 0, times: [], line: Promise.resolve(), last: 0 });
   }
 
   check() {
     if (this.now() >= this.until) return;
     const at = new Date(this.until).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' });
-    throw new Error(`Сайт не пускає з твоєї інтернет-адреси. Програма не турбує його до ${at}`);
+    throw new Error(`${this.who}. Програма не турбує його до ${at}`);
   }
 
   /** ask() => a response with a status */

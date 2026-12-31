@@ -62,12 +62,22 @@ const Site = (() => {
     return list(parse(await page('/index.php?do=search', form)));
   }
 
+  /** "Срібний Лис / Gingitsune" is written under the poster: the last part without Ukrainian letters is the original name */
+  function original(doc) {
+    for (const i of doc.querySelectorAll('.story_c img[alt], article.story img[alt], img[alt*=" / "]')) {
+      const last = i.getAttribute('alt').split(/\s\/\s/).pop().trim();
+      if (i.getAttribute('alt').includes(' / ') && /[a-z]{2}/i.test(last) && !/[а-яіїєґ]/i.test(last)) return last;
+    }
+    return '';
+  }
+
   /** what the anime is about, for a quick look: one request, without the episodes */
   function about(doc) {
     const t = text(doc.querySelector('.story_c')) || text(doc.querySelector('article.story'));
     const get = (re) => (re.exec(t) || [])[1]?.trim() || '';
     const rate = Number((/^\d+(?:[.,]\d+)?/.exec(text(doc.querySelector('.lexington-box span'))) || ['0'])[0].replace(',', '.'));
     return {
+      orig: original(doc),
       year: get(/Рік[^:]{0,20}:\s*(\d{4})/),
       genres: get(/Жанр[^:]{0,3}:\s*(.{1,200}?)\s*(?:Режисер|Серій|Переклад|Ролі|Студія|Сценари|Автор|Тривалість|Країна|$)/),
       episodes: get(/Серій:\s*(\d+ з [\d?X]+)/i),

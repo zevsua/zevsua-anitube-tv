@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, screen, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, net, screen, session, shell, webContents } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Store, discover } = require('./store');
@@ -11,6 +11,9 @@ const { Loud } = require('./ui/hash');
 const BASE = (!app.isPackaged && process.env.ANITUBE_BASE) || 'https://anitube.in.ua';
 const Polite = require('./polite.js');
 const polite = new Polite(!app.isPackaged && process.env.ANITUBE_BASE ? { gap: 20, most: 1e4 } : {});
+// Mikai lets programs in by its own open API: https://api.mikai.me/public/docs. It asks to be told who comes and not to be asked over 300 times a minute
+const MIKAI = !app.isPackaged && process.env.ANITUBE_BASE ? process.env.MIKAI_BASE || '' : 'https://api.mikai.me/public/v1';
+const politeMikai = new Polite({ gap: 0, most: 120, who: 'Mikai зараз не відповідає програмі' });
 const TEST_HOST = (!app.isPackaged && process.env.ANITUBE_DIRECT) || '';
 if (!app.isPackaged && process.env.ANITUBE_DATA) app.setPath('userData', process.env.ANITUBE_DATA);
 // players of the site expect an ordinary browser
@@ -283,6 +286,27 @@ app.whenReady().then(() => {
     return r.text();
   });
 
+  handle('mikai', async (p) => {
+    if (typeof p !== 'string' || !p.startsWith('/') || p.startsWith('//')) throw new Error('bad path');
+    if (!MIKAI) throw new Error('HTTP 503');
+    const r = await politeMikai.run(p, () => net.fetch(MIKAI + p, {
+      headers: { 'User-Agent': `AniTubePC/${app.getVersion()} (https://github.com/zevsua/zevsua-anitube-tv)`, 'X-Attribution': 'mikai.me', Accept: 'application/json' },
+      signal: AbortSignal.timeout(20000)
+    }));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  });
+  handle('link', (found) => {
+    const out = {};
+    for (const [id, v] of Object.entries(found || {})) {
+      if (!(num(id) > 0)) continue;
+      out[num(id)] = { m: num(v?.m), by: String(v?.by || '').slice(0, 10), ...(v?.orig ? { orig: String(v.orig).slice(0, 300) } : {}), ...(v?.read ? { read: 1 } : {}), ...(Array.isArray(v?.maybe) && v.maybe.length ? { maybe: v.maybe.slice(0, 6).map(num) } : {}) };
+    }
+    store.link(out);
+  });
+  handle('dub', (id, text) => { store.setDub(num(id), String(text).slice(0, 300)); });
+  handle('adopt', (id, a) => { if (num(id) < 0 && num(a?.id) > 0 && String(a?.url).startsWith(BASE + '/')) store.adopt(num(id), { id: num(a.id), url: String(a.url), title: String(a.title) }); });
+
   /** the video of an episode for our own player, or null = open the player of the site */
   handle('stream', async (iframe) => {
     let u;
@@ -350,7 +374,7 @@ app.whenReady().then(() => {
   });
   handle('logout', async () => { await forget(); store.siteLogout(); return store.view(); });
   handle('siteMerge', (name, remote, first) => {
-    if (first) store.siteLogin(String(name));
+    if (first && store.data.site.name !== String(name)) store.siteLogin(String(name)); // the same person again: what waits to be sent stays
     if (!store.data.site.name || !Array.isArray(remote)) return [];
     const left = store.siteMerge(remote);
     store.sync();
@@ -415,9 +439,10 @@ app.whenReady().then(() => {
       if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] });
       return;
     }
-    const allowed = ['notify', 'projector', 'server', 'skip', 'step', 'autoNext', 'rail', 'own', 'findOp', 'volume', 'quality', 'subs', 'rate'];
+    const allowed = ['notify', 'projector', 'server', 'skip', 'step', 'autoNext', 'rail', 'own', 'findOp', 'from', 'volume', 'quality', 'subs', 'rate'];
     if (!allowed.includes(k)) return;
-    if (k === 'findOp') v = ['auto', 'button', 'off'].includes(v) ? v : 'auto';
+    if (k === 'from') v = v === 'site' ? 'site' : 'mikai';
+    else if (k === 'findOp') v = ['auto', 'button', 'off'].includes(v) ? v : 'auto';
     else if (k === 'rate') v = clamp(v, 0.25, 3, 1);
     else if (k === 'skip') v = Math.round(clamp(v, 10, 300, 85));
     else if (k === 'step') v = Math.round(clamp(v, 1, 120, 10));

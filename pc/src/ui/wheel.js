@@ -244,7 +244,7 @@ function wheelPage(h) {
     found.hidden = false;
     found.replaceChildren(el('p', { class: 'sub' }, 'Шукаю…'), own);
     let items = [], bad = '';
-    try { items = (await cached(`?${q}#1`, () => Site.search(q, 1))).slice(0, 30); } catch (e) { bad = fail(e) + '.'; }
+    try { items = (await cached(`?${q}#1`, () => Source.search(q, 1))).slice(0, 30); } catch (e) { bad = fail(e) + '.'; }
     if (me !== asked || mine !== ticket) return;
     found.replaceChildren(...items.map((a) => withPeek(el('div', { class: 'fitem' },
       el('button', { type: 'button', class: 'add' + (inWheel(a.id) ? ' has' : ''), onclick: (e) => { put(a); e.currentTarget.classList.add('has'); } }, a.poster ? el('img', { src: a.poster, alt: '', loading: 'lazy' }) : el('i', {}), el('span', {}, a.title)),
