@@ -38,6 +38,7 @@ class Polite {
     this.times.push(this.now());
     const r = await ask();
     this.saw(r.status);
+    if (r.status === 403 || r.status === 429) this.check(); // say plainly that we are not let in
     return r;
   }
 

@@ -14,11 +14,11 @@ test('після відмови сайту програма мовчить, що
   const w = world();
   w.status = 403;
   await w.go('/a');
-  await w.go('/b'); // the second in a row
+  await assert.rejects(w.go('/b'), /не пускає/); // the second in a row
   await assert.rejects(w.go('/c'), /не пускає/);
   assert.equal(w.asked.length, 2);
   w.t += 31 * 60e3;
-  await w.go('/c'); // one try, refused again
+  await assert.rejects(w.go('/c'), /не пускає/); // one try, refused again
   await assert.rejects(w.go('/d'), /не пускає/);
   w.t += 31 * 60e3;
   await assert.rejects(w.go('/d'), /не пускає/); // an hour now

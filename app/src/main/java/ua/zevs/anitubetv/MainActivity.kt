@@ -261,11 +261,27 @@ class MainActivity : TvActivity() {
 
     private fun askPeriod() {
         val rows = listOf(Row("Порядок", if (Store.listNewestFirst) "спершу нові" else "спершу давні")) +
-                PERIODS.map { Row(it.second.replaceFirstChar { c -> c.uppercase() }, if (it.first == Store.listDays) "✓" else "") }
+                PERIODS.map { Row(it.second.replaceFirstChar { c -> c.uppercase() }, if (it.first == Store.listDays) "✓" else "") } +
+                if (Account.loggedIn) listOf(Row("Оновити з сайту", if (Store.lastSync > 0) SimpleDateFormat("d MMM, HH:mm", UK).format(Date(Store.lastSync)) else "")) else emptyList()
         SidePanel.show(this, "Коли додано", rows, PERIODS.indexOfFirst { it.first == Store.listDays } + 1) { i ->
+            if (i > PERIODS.size) { refreshFromSite(); return@show }
             if (i == 0) Store.listNewestFirst = !Store.listNewestFirst else Store.listDays = PERIODS[i - 1].first
             fillMyList(focus = true)
         }
+    }
+
+    /** Asked for by hand: at once, whatever the timetable says. */
+    private fun refreshFromSite() {
+        fun say(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+        say("Оновлюю списки…")
+        Account.sync(force = true) { r ->
+            if (isDestroyed) return@sync
+            val e = r.exceptionOrNull()
+            val why = if ((e as? Net.HttpError)?.code == 403) "сайт не пускає" else e?.message?.takeIf { m -> m.any { it in 'а'..'я' } } ?: "немає зв'язку із сайтом"
+            say(if (e == null) "Списки оновлено" else "Не вдалося оновити: $why")
+            if (tab.mine) fillMyList(focus = false)
+        }
+        filter.requestFocus()
     }
 
     private fun onSynced(r: Result<Unit>) {

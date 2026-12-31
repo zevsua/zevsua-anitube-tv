@@ -371,6 +371,7 @@ function listPage(h, st) {
     items.sort((a, b) => !!freshOf(b.id).length - !!freshOf(a.id).length); // the rest keeps its order
     if (items.length) view.append(el('div', { class: 'bar' }, el('span', { class: 'sub', id: 'freshState' }, freshText()), el('button', { id: 'freshNow', disabled: !!freshRun, onclick: () => checkFresh(true) }, 'Перевірити нові серії')));
   }
+  if (S.site.name) view.append(el('div', { class: 'bar' }, el('span', { class: 'sub', id: 'siteState' }, siteBusy ? 'Оновлюю списки…' : accountText()), el('button', { id: 'siteNow', disabled: siteBusy, onclick: refreshSite }, 'Оновити з сайту')));
   const date = (t) => (t > 0 ? 'Додано ' + new Date(t).toLocaleDateString('uk', { day: 'numeric', month: 'long', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) }) : 'Із сайту');
   if (items.length) return view.append(el('div', { class: 'grid' }, items.map((a) => card(a, { plain: true, sub: date(a.added) }))));
   view.append(note(Object.values(S.list).some((x) => x.status === st) ? 'За цей час нічого не додано. Вибери інший період.' : 'Список порожній. Клацни правою кнопкою на будь-якому аніме, щоб додати його сюди.'));
@@ -1183,6 +1184,18 @@ const siteSync = (first = '') => (S.site.name || first) && inTurn(async () => {
   }
   if (first) repaint(); else if (!P && PAGE_OF[here.name]) { here.scroll = view.scrollTop; draw(); }
 });
+let siteBusy = false;
+/** the button near the lists: ask the site right now, whatever the timetable says */
+async function refreshSite() {
+  if (siteBusy) return;
+  siteBusy = true;
+  const b = $('#siteNow'), t = $('#siteState');
+  if (b) b.disabled = true;
+  if (t) t.textContent = 'Оновлюю списки…';
+  try { await api.siteAgain(); await siteSync(); } finally { siteBusy = false; }
+  toast(siteError ? siteError : 'Списки оновлено');
+  if (!P && PAGE_OF[here.name]) { here.scroll = view.scrollTop; draw(); }
+}
 const accountText = () => (siteError ? `${siteError}.${S.site.waiting ? ` Чекає змін: ${S.site.waiting}, передам пізніше.` : ''}`
   : `Списки однакові з сайтом${S.site.last ? ', перевірено о ' + new Date(S.site.last).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) : ''}.`);
 
