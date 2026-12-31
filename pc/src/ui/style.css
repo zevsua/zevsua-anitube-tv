@@ -382,3 +382,5 @@ body:not(.fs) #player:has(.own):has(.rail:not([hidden])) .pbarTop { right: 312px
 @media (max-width: 1240px) { #player:has(.own):has(.rail:not([hidden])) .pbarTop { flex-wrap: wrap; } #player:has(.own):has(.rail:not([hidden])) .pbarTop .t { flex: 1 1 calc(100% - 130px); } }
 @media (max-width: 1150px) { #nav button { padding-left: 10px; padding-right: 10px; gap: 9px; white-space: nowrap; } }
 @media (max-height: 720px) { #nav button { min-height: 36px; padding-top: 6px; padding-bottom: 6px; } }
+.note button.main { color: #1a1408; } #matchAt { align-self: center; font-size: 16px; margin-right: 6px; }
+.parts + .bar { margin-top: 34px; }

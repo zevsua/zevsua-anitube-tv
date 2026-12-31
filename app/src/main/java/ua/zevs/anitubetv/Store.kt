@@ -70,6 +70,31 @@ object Store {
 
     fun putSource(animeId: Int, src: String, at: Long) = p.edit().putString("src_$animeId", src).putLong("srcat_$animeId", at).apply()
 
+    // ---- Mikai: which anime is this one of anitube
+    @Volatile private var linkCache: Map<Int, Catalog.Link>? = null
+
+    fun links(): Map<Int, Catalog.Link> = linkCache ?: p.all.entries.filter { it.key.startsWith("mk_") }.mapNotNull { (k, v) ->
+        val id = k.substring(3).toIntOrNull()
+        if (id == null) null else (v as? String)?.let { id to Catalog.Link(it.substringBefore('|').toIntOrNull() ?: 0, it.substringAfter('|', "").ifBlank { null }) }
+    }.toMap().also { linkCache = it }
+
+    /** null = not asked yet, 0 inside = the owner said that Mikai does not have it */
+    fun link(animeId: Int): Catalog.Link? = links()[animeId]
+
+    @Synchronized fun putLink(animeId: Int, l: Catalog.Link) {
+        val all = links()
+        p.edit().putString("mk_$animeId", "${l.mikai}|${l.poster ?: ""}").apply()
+        linkCache = all + (animeId to l)
+    }
+
+    /** the site does not let us in: until when it is left alone, and which refusal in a row this is */
+    var siteClosed: Long
+        get() = p.getLong("site_closed", 0)
+        set(v) = p.edit().putLong("site_closed", v).apply()
+    var siteRefused: Int
+        get() = p.getInt("site_refused", 0)
+        set(v) = p.edit().putInt("site_refused", v).apply()
+
     // ---- openings, in seconds; marked once for the whole anime
     class Opening(val a: Int, val b: Int, val auto: Boolean, val at: Long) {
         fun json(): JSONObject = JSONObject().put("a", a).put("b", b).put("auto", auto)
@@ -147,6 +172,7 @@ object Store {
 
     fun pos(url: String): Long = p.getLong("pos_" + key(url), 0)
     fun dur(url: String): Long = p.getLong("dur_" + key(url), 0)
+    fun at(url: String): Long = p.getLong("at_" + key(url), 0)
 
     fun isWatched(url: String): Boolean {
         val d = dur(url)

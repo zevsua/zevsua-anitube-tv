@@ -397,7 +397,14 @@ async function animePage(h) {
   try {
     d = await cached('a' + a.url, () => Source.details(a));
   } catch (e) {
-    if (mine === ticket) $('.more', page).replaceWith(note(fail(e) + '.', draw));
+    if (mine === ticket) {
+      const box = note(fail(e) + '.', draw);
+      if (a.id > 0 && !Source.linked(a.id) && Source.primary() === 'mikai') {
+        box.firstChild.after(' Це аніме не зв\'язане з Mikai: можливо, там воно зветься інакше.');
+        box.append(el('button', { class: 'main', onclick: () => go({ name: 'match', a }) }, 'Знайти в Mikai'));
+      }
+      $('.more', page).replaceWith(box);
+    }
     return;
   }
   if (mine !== ticket) return;
@@ -419,7 +426,7 @@ async function animePage(h) {
       el('div', { class: 'actions' },
         src ? el('button', { class: 'main', onclick: () => openPlayer(item, d, cur, n) }, lines('M8 5.200v13.600L19 12z', 20), isStarted(e.h) ? `Продовжити ${epName(e)} з ${clock(p.pos / 1000)}` : `Дивитися ${epName(e)}`) : null,
         ...lists,
-        src && S.sync.url && item.id > 0 ? el('button', { title: 'Відкрити цю серію на проекторі', onclick: () => cast(item, src, e, p && isStarted(e.h) ? p.pos : 0) }, 'На проектор') : null));
+        src && S.sync.url ? el('button', { title: 'Відкрити цю серію на проекторі', onclick: () => cast(item, src, e, p && isStarted(e.h) ? p.pos : 0) }, 'На проектор') : null));
     const out = [];
     if (friendText(item.id)) out.push(el('p', { class: 'gold' }, friendText(item.id)));
     if (d.description) out.push(el('p', { class: 'text' + (h.whole ? '' : ' clip'), onclick: (ev) => { h.whole = !h.whole; ev.currentTarget.classList.toggle('clip', !h.whole); } }, d.description));
@@ -472,40 +479,59 @@ function episodes(d, item, cur, n, render) {
 }
 
 /** Which anime of Mikai is it? One title, or everything the program was not sure about. */
+/** Which title of Mikai is it? Without h.a: all that need an answer. h.queue: several in a row, h.at is the place among them. */
 function matchPage(h) {
   if (!h.a) {
-    const list = Source.doubts();
-    view.append(heading('Не впевнений, що це воно'));
-    if (!list.length) return view.append(note('Усе зіставлено, питань немає.'));
-    view.append(el('p', { class: 'sub' }, 'Для цих аніме в Mikai є кілька схожих. Відкрий і вибери правильне.'),
-      el('div', { class: 'parts' }, list.map((x) => el('button', { class: 'part', onclick: () => go({ name: 'match', a: S.list[x.id] || x }) }, S.list[x.id]?.poster ? el('img', { src: S.list[x.id].poster, alt: '' }) : el('i'), el('span', {}, el('b', {}, x.title), el('small', {}, LIST[statusOf(x.id)] || ''))))));
+    const parts = [
+      ['Є кілька схожих', Source.doubts(), 'Відкрий і вибери правильне.'],
+      ['Не знайшлися', Source.lost(), 'У Mikai вони звуться інакше, або їх там немає. Тоді програма бере їх з anitube.']
+    ].filter(([, l]) => l.length);
+    view.append(heading('Що це в Mikai'));
+    if (!parts.length) return view.append(note('Усе зіставлено, питань немає.'));
+    for (const [name, list, text] of parts) {
+      const queue = list.map((x) => x.id), open = (at) => go({ name: 'match', a: S.list[queue[at]] || list[at], queue, at });
+      view.append(heading(`${name}, ${list.length}`, el('button', { class: 'main', onclick: () => open(0) }, 'Вибрати всі підряд')), el('p', { class: 'sub' }, text),
+        el('div', { class: 'parts' }, list.map((x, i) => el('button', { class: 'part', onclick: () => open(i) }, S.list[x.id]?.poster ? el('img', { src: S.list[x.id].poster, alt: '' }) : el('i'), el('span', {}, el('b', {}, x.title), el('small', {}, LIST[statusOf(x.id)] || ''))))));
+    }
     return;
   }
   const a = h.a, l = S.links[a.id], mine = ticket;
-  const set = async (m) => {
-    await api.link({ [a.id]: { m, by: 'hand', orig: l?.orig } });
+  const step = (by) => {
+    const at = h.at + by, id = h.queue[at], x = S.list[id] || S.history.find((v) => v.id === id);
+    if (x) go({ name: 'match', a: x, queue: h.queue, at }, false);
+    else { past.pop(); go({ name: 'match' }, false); }
+  };
+  const set = async (m, p) => {
+    if (mine !== ticket) return;
+    await api.link({ [a.id]: { m, by: 'hand', orig: l?.orig, p } });
     cache.clear();
     delete wide[a.id];
     await reload();
     Source.forget();
+    if (mine !== ticket) return;
     toast(m ? 'Запам\'ятав' : 'Добре, серії братиму з anitube');
+    if (h.queue) return step(1);
     past.pop();
     go({ name: 'anime', a }, false);
   };
-  const box = el('div', {}), input = el('input', { type: 'search', value: h.q ?? l?.orig ?? a.title.split(/\s\/\s|\(/)[0].trim(), 'aria-label': 'Назва в Mikai' });
+  const box = el('div', {}), input = el('input', { type: 'search', value: h.q ?? '', placeholder: 'Назва українською або англійською', 'aria-label': 'Назва в Mikai' });
   const show = async () => {
-    h.q = input.value.trim();
     box.replaceChildren(el('div', { class: 'more' }, 'Шукаю…'));
     try {
-      const [near, found] = await Promise.all([l?.maybe?.length && !h.asked ? Mikai.some(l.maybe) : [], h.q.length > 1 ? Mikai.search(h.q) : []]);
+      const q = input.value.trim(), got = q ? { q, list: await Mikai.search(q) } : await Source.guess(a);
       if (mine !== ticket) return;
-      const all = [...new Map([...near, ...found].map((x) => [x.mikai, x])).values()];
-      box.replaceChildren(all.length ? el('div', { class: 'grid' }, all.map((x) => el('button', { class: 'card', title: x.orig, onclick: () => set(x.mikai) }, el('span', { class: 'pic' }, x.poster ? el('img', { src: x.poster, alt: '' }) : null), el('span', { class: 'name' }, x.title), el('span', { class: 'sub' }, [x.year, x.episodes].filter(Boolean).join(', '))))) : note('Нічого не знайдено. Спробуй оригінальну назву.'));
+      if (!q && document.activeElement !== input) input.value = got.q;
+      box.replaceChildren(got.list.length ? el('div', { class: 'grid' }, got.list.map((x) => el('button', { class: 'card', title: x.orig, 'aria-current': l?.m === x.mikai ? 'true' : null, onclick: () => set(x.mikai, x.poster) }, el('span', { class: 'pic' }, x.poster ? el('img', { src: x.poster, alt: '' }) : null), el('span', { class: 'name' }, x.title), el('span', { class: 'sub' }, [x.year, x.episodes].filter(Boolean).join(', ')))))
+        : note('Нічого не знайдено. Спробуй іншу назву або одне слово з неї.'));
     } catch (e) { if (mine === ticket) box.replaceChildren(note(fail(e) + '.', show)); }
   };
-  view.append(heading('Яке це аніме в Mikai?', el('button', { onclick: () => set(0) }, 'Немає серед цих')),
-    el('div', { class: 'part self' }, a.poster ? el('img', { src: a.poster, alt: '' }) : el('i'), el('span', {}, el('b', {}, a.title), l?.orig ? el('small', {}, l.orig) : null)),
-    el('form', { class: 'ask', onsubmit: (e) => { e.preventDefault(); h.asked = true; show(); } }, input, el('button', { class: 'main', type: 'submit' }, 'Шукати')), box);
+  view.append(heading('Яке це аніме в Mikai?',
+    h.queue ? el('span', { class: 'muted', id: 'matchAt' }, `${h.at + 1} з ${h.queue.length}`) : null,
+    h.queue && h.at > 0 ? el('button', { onclick: () => step(-1) }, 'Попереднє') : null,
+    h.queue ? el('button', { onclick: () => step(1) }, 'Пропустити') : null,
+    el('button', { onclick: () => set(0) }, 'Немає серед цих')),
+  el('div', { class: 'part self' }, a.poster ? el('img', { src: a.poster, alt: '' }) : el('i'), el('span', {}, el('b', {}, a.title), l?.orig ? el('small', {}, l.orig) : null)),
+  el('form', { class: 'ask', onsubmit: (e) => { e.preventDefault(); h.q = input.value.trim(); show(); } }, input, el('button', { class: 'main', type: 'submit' }, 'Шукати')), box);
   show();
 }
 
@@ -527,7 +553,7 @@ function chosen(d, id) {
 async function keepDub(id, d, i) {
   if (!id) return;
   await api.dub(id, dubName(d.sources[i]));
-  if (d.from !== 'mikai') await api.source(id, d.sources[i].id); // the projector knows only the numbers of the site
+  await api.source(id, d.from === 'mikai' ? dubName(d.sources[i]) : d.sources[i].id); // for the projector
 }
 
 /** First who dubbed it, then which player: the site mixes both in one long list. */
@@ -592,7 +618,7 @@ async function openPlayer(item, d, source, index) {
       el('div', { class: 't' }, el('b', {}, item.title), el('span', { id: 'pName' }), el('span', { id: 'pInfo' })),
       btn('◀', 'Попередня серія (P)', () => step(-1), { 'aria-label': 'Попередня серія' }), btn('▶', 'Наступна серія (N)', () => step(1), { 'aria-label': 'Наступна серія' }),
       el('span', { class: 'pair' }, btn('Опенінг', 'Пропустити опенінг (S)', skip), btn('▾', 'Позначити, де він починається й закінчується (O)', openingMenu, { 'aria-label': 'Позначки опенінгу' })),
-      S.sync.url && item.id > 0 ? btn('На проектор', 'Продовжити цю серію на проекторі', castNow) : null,
+      S.sync.url ? btn('На проектор', 'Продовжити цю серію на проекторі', castNow) : null,
       el('button', { id: 'pRate', class: 'dup', title: 'Швидкість ( < і > )', onclick: (e) => rateMenu(e) }, String(setting('rate', 1)).replace('.', ',') + '×'),
       btn('Мініплеєр', 'Відео в маленькому вікні поверх інших', () => command('pip')),
       btn('Серії', 'Показати або сховати список', () => { const r = $('.rail'); r.hidden = !r.hidden; api.setting('rail', !r.hidden); S.settings.rail = !r.hidden; }),
@@ -859,7 +885,7 @@ function openingMenu(e) {
 // ---- to the projector
 async function cast(item, src, ep, pos) {
   toast('Відкриваю на проекторі…');
-  const r = await api.cast({ id: item.id, title: item.title, url: item.url, poster: item.poster, src: /\|/.test(src.id) ? S.source[item.id]?.src || '' : src.id, episode: ep.name, iframe: ep.iframe, pos });
+  const r = await api.cast({ id: item.id, title: item.title, url: item.url, poster: item.poster, m: Source.linked(item.id), src: /\|/.test(src.id) ? dubName(src) : src.id, episode: ep.name, iframe: ep.iframe, pos });
   toast(r.error || (r.ok ? 'Відкрито на проекторі' : 'Проектор не відповів. Відкрий на ньому AniTube і спробуй ще раз'));
   return !!r.ok;
 }
@@ -1026,7 +1052,7 @@ function settings() {
     el('label', { class: 'row' }, el('span', { style: 'flex:1' }, 'Звідки брати', el('small', { class: 'muted', style: 'display:block' }, 'Якщо одне джерело мовчить, програма бере з другого')),
       el('select', { id: 'from', onchange: (e) => change('from', e.target.value, 'mikai') }, [['mikai', 'Mikai'], ['site', 'anitube']].map(([k, t]) => el('option', { value: k, selected: wanted('from', 'mikai') === k }, t)))),
     el('div', { class: 'row' }, el('span', { id: 'linkState', class: 'muted', style: 'flex:1' }, Source.linkText()),
-      Source.doubts().length ? el('button', { onclick: () => { d.close(); go({ name: 'match' }); } }, `Перевірити непевні: ${Source.doubts().length}`) : null),
+      Source.doubts().length + Source.lost().length ? el('button', { onclick: () => { d.close(); go({ name: 'match' }); } }, Source.doubts().length ? `Перевірити непевні: ${Source.doubts().length}` : `Не знайшлися: ${Source.lost().length}`) : null),
     el('h2', { style: 'margin-top:22px' }, 'Перегляд'),
     check('autoNext', true, 'Вмикати наступну серію самостійно'),
     check('own', true, 'Власний плеєр без реклами для Ashdi'),
@@ -1436,6 +1462,13 @@ $('#searchForm').onsubmit = (e) => {
   setTimeout(() => checkFresh(), 15000);
   loadFriends().then(() => { if (!Object.keys(F).length) return; drawFriends(); if (['home', 'new', 'continue'].includes(here.name)) draw(); });
   setTimeout(() => refreshFriends(), 6000);
+  // a poster of anitube did not come (the site may be closed): Mikai has one too
+  document.addEventListener('error', (e) => {
+    const src = e.target?.tagName === 'IMG' ? e.target.src : '';
+    if (!src || /mikai\.me/.test(src)) return;
+    const x = Object.values(S.list).find((v) => v.poster === src) || S.history.find((v) => v.poster === src), p = x && S.links[x.id]?.p;
+    if (p) e.target.src = p;
+  }, true);
   setTimeout(() => Source.linkAll(), 9000);
   setInterval(() => { if (Source.primary() === 'mikai') Source.linkAll(); }, 6 * 3600e3);
   setInterval(() => refreshFriends(), 30 * 60000);

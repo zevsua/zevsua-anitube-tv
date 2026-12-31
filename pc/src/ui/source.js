@@ -55,7 +55,7 @@ const Source = (() => {
     const names = Match.read(a.title).names.map((n) => n.replace(/#\d+$/, ''));
     const list = await Mikai.find(names[0].length > 2 ? String(a.title).split(/\s\/\s|\(/)[0].trim() : a.title);
     const r = Match.look({ title: a.title, orig: l?.orig }, new Match.Index(list));
-    const v = r.id ? { m: r.id, by: r.by } : { m: 0, by: '', orig: l?.orig, read: l?.read, maybe: r.maybe };
+    const v = r.id ? { m: r.id, by: r.by, p: list.find((x) => x.ids.mikai === r.id)?.poster } : { m: 0, by: '', orig: l?.orig, read: l?.read, maybe: r.maybe };
     S.links[a.id] = { ...v, t: Date.now() };
     knownOf = null;
     await api.link({ [a.id]: v });
@@ -110,21 +110,37 @@ const Source = (() => {
   }
   /** those that a person has to look at: several titles fit */
   const doubts = () => wanted().filter((x) => x.mine && !linked(x.id) && S.links[x.id]?.maybe?.length);
+  /** and those that were not found at all: either Mikai has another name for them or does not have them */
+  const lost = () => wanted().filter((x) => { const l = S.links[x.id]; return x.mine && l && !l.m && l.by !== 'hand' && !l.maybe?.length; });
+  /** What to show for a title that nothing was found for: by the original name, by the name, by its rare words. */
+  async function guess(x) {
+    const l = S.links[x.id], name = String(x.title).split(/\s\/\s|\(/)[0].trim();
+    if (l?.maybe?.length) { const near = await Mikai.some(l.maybe); if (near.length) return { q: l.orig || name, list: near }; }
+    for (const q of [l?.orig, name].filter(Boolean)) { const list = await Mikai.search(q); if (list.length) return { q, list }; }
+    const words = [...new Set(Match.plain(name).split(' '))].filter((w) => w.length > 5).sort((a, b) => b.length - a.length).slice(0, 5), out = [];
+    for (const q of words) { const list = await Mikai.search(q); if (list.length && list.length < 40) out.push({ q, list }); }
+    return out.sort((a, b) => a.list.length - b.list.length)[0] || { q: name, list: [] };
+  }
 
   /** Quietly, after the start: the whole catalogue of names is read once, the rest is arithmetic. */
   function linkAll() {
     return state.run ||= (async () => {
       const old = 7 * 864e5, now = Date.now();
-      const todo = wanted().filter((x) => { const l = S.links[x.id]; return !l || (!l.m && l.by !== 'hand' && now - l.t > old); });
+      // what the rules before 2.0.1 joined by the name is looked at once more
+      const again = setting('links', 0) < 2;
+      const todo = wanted().filter((x) => { const l = S.links[x.id]; return !l || (again && l.by !== 'hand') || (!l.m && l.by !== 'hand' && now - l.t > old); });
       if (todo.length) {
         say('Шукаю твої аніме в Mikai…');
-        const index = new Match.Index(await Mikai.index((p) => say(`Шукаю твої аніме в Mikai… ${Math.round(p * 100)}%`)));
+        const all = await Mikai.index((p) => say(`Шукаю твої аніме в Mikai… ${Math.round(p * 100)}%`));
+        const index = new Match.Index(all), poster = new Map(all.map((x) => [x.ids.mikai, x.poster]));
         const found = {};
         for (const x of todo) {
           const l = S.links[x.id], r = Match.look({ title: x.title, orig: l?.orig }, index);
-          found[x.id] = r.id ? { m: r.id, by: r.by } : { m: 0, by: '', orig: l?.orig, read: l?.read, maybe: r.maybe };
+          if (l?.m && (l.by !== 'name' || l.m === r.id)) found[x.id] = { ...l, p: poster.get(l.m) }; // proved in another way, or the same again
+          else found[x.id] = r.id ? { m: r.id, by: r.by, p: poster.get(r.id) } : { m: 0, by: '', orig: l?.orig, read: l?.read, maybe: r.maybe };
         }
         await api.link(found);
+        if (again) { S.settings.links = 2; await api.setting('links', 2); }
         await reload();
         // the names did not tell: the page of anitube knows the original name, the year and the number of episodes
         // (few at a time, the next ones in six hours: the site does not like many requests)
@@ -136,7 +152,7 @@ const Source = (() => {
             const b = await Site.brief(x.url), l = S.links[x.id];
             let r = Match.look({ title: x.title, orig: b.orig, year: Number(b.year) || 0, episodes: Number(/з (\d+)/.exec(b.episodes)?.[1]) || 0 }, index);
             if (!r.id && r.maybe.length) r = await bySound(x, r);
-            const v = r.id ? { m: r.id, by: r.by, orig: b.orig } : { m: 0, by: '', orig: b.orig, read: 1, maybe: r.maybe.length ? r.maybe : l?.maybe };
+            const v = r.id ? { m: r.id, by: r.by, orig: b.orig, p: poster.get(r.id) } : { m: 0, by: '', orig: b.orig, read: 1, maybe: r.maybe.length ? r.maybe : l?.maybe };
             S.links[x.id] = { ...v, t: Date.now() };
             await api.link({ [x.id]: v });
             bad = 0;
@@ -166,5 +182,5 @@ const Source = (() => {
     }
   }
 
-  return { primary, linked, own, latest, fresh, season, search, browse, GENRES, details, brief, linkAll, linkText, doubts, adoptAll, hot, busy: () => !!state.run, forget: () => { knownOf = null; down = 0; } };
+  return { primary, linked, own, latest, fresh, season, search, browse, GENRES, details, brief, linkAll, linkText, doubts, lost, guess, adoptAll, hot, busy: () => !!state.run, forget: () => { knownOf = null; down = 0; } };
 })();

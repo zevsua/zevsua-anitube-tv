@@ -45,6 +45,40 @@ object Net {
 
     class HttpError(val code: Int) : IOException("HTTP $code")
 
+    // ---- the site closes the door for the whole home when it is asked too often: after a refusal it is left alone for a while
+    class Closed(until: Long) : IOException("сайт не пускає, програма не турбує його до " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(until)))
+
+    private val SILENCE = longArrayOf(30, 60, 180, 360) // minutes, each next refusal costs more
+    private var refusals = 0
+
+    private fun ofSite(url: String) = url.startsWith("$BASE/")
+    fun closed(url: String): Boolean = ofSite(url) && System.currentTimeMillis() < Store.siteClosed
+
+    @Synchronized fun saw(url: String, code: Int) {
+        if (!ofSite(url)) return
+        if (code == 403 || code == 429) {
+            // one page may be closed for its own reasons, two in a row are about us
+            if (++refusals < 2 && code == 403) return
+            if (System.currentTimeMillis() < Store.siteClosed) return
+            Store.siteClosed = System.currentTimeMillis() + SILENCE[Store.siteRefused.coerceIn(0, 3)] * 60_000
+            Store.siteRefused++
+            refusals = 1
+        } else if (code < 400) { refusals = 0; if (Store.siteRefused > 0) { Store.siteRefused = 0; Store.siteClosed = 0 } }
+    }
+
+    /** The owner asks to try right now. */
+    fun again() { Store.siteClosed = 0 }
+
+    private fun send(r: Request): String {
+        val url = r.url.toString()
+        if (closed(url)) throw Closed(Store.siteClosed)
+        client.newCall(r).execute().use {
+            saw(url, it.code)
+            if (!it.isSuccessful) throw HttpError(it.code)
+            return it.body?.string() ?: ""
+        }
+    }
+
     // ---- account cookies of the site
     private val siteUrl = "$BASE/".toHttpUrl()
     private val siteHost = siteUrl.host
@@ -72,10 +106,7 @@ object Net {
         val b = Request.Builder().url(fix(url)).header("User-Agent", UA)
             .header("Accept-Language", "uk-UA,uk;q=0.9,en;q=0.6")
         headers.forEach { (k, v) -> b.header(k, v) }
-        client.newCall(b.build()).execute().use { r ->
-            if (!r.isSuccessful) throw HttpError(r.code)
-            return r.body?.string() ?: ""
-        }
+        return send(b.build())
     }
 
     fun post(url: String, form: Map<String, String>, headers: Map<String, String> = emptyMap()): String {
@@ -84,10 +115,7 @@ object Net {
         val b = Request.Builder().url(fix(url)).post(fb.build()).header("User-Agent", UA)
             .header("Accept-Language", "uk-UA,uk;q=0.9,en;q=0.6")
         headers.forEach { (k, v) -> b.header(k, v) }
-        client.newCall(b.build()).execute().use { r ->
-            if (!r.isSuccessful) throw HttpError(r.code)
-            return r.body?.string() ?: ""
-        }
+        return send(b.build())
     }
 
     /** Makes absolute https URL from relative / protocol-relative one. */

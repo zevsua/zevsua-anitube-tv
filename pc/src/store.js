@@ -11,9 +11,9 @@ function hash(s) {
   return String(h);
 }
 
-/** Titles that only Mikai has: number below zero and its address. The projector and anitube know nothing of them, so they stay on this PC. */
-const MIKAI = 'https://mikai.me/anime/';
-const mikaiOnly = (k) => /^[los]:-/.test(k) || k.startsWith('h:' + MIKAI);
+// Titles that only Mikai has carry a number below zero and the address https://mikai.me/anime/<n>. The projector knows them, anitube does not.
+// Which title of Mikai is this one of anitube is told to the projector as s:m<anitube id>: servers of any version pass such a key on.
+const linkValue = (l) => ({ m: l.m, p: l.p || '' });
 
 class Store {
   constructor(file, fetchImpl = fetch) {
@@ -40,9 +40,14 @@ class Store {
     }
     this.busy = null;
     // before the first start with Mikai everything is put aside, just in case
-    if (this.data.settings.v !== 2) {
+    if (!this.data.settings.v) {
       try { if (fs.existsSync(file) && !fs.existsSync(file + '.before-2.0')) fs.copyFileSync(file, file + '.before-2.0'); } catch (e) { console.error(e); }
       this.data.settings.v = 2;
+    }
+    // since 2.0.1 the projector gets the titles of Mikai too: tell it those that were kept back
+    if (this.data.settings.v < 3) {
+      this.data.settings.v = 3;
+      if (this.data.sync.url) for (const [k, p] of Object.entries(this.everything())) if (/^[los]:-|^h:https:\/\/mikai|^s:m/.test(k)) this.data.sync.pending[k] ||= p;
     }
   }
 
@@ -57,7 +62,7 @@ class Store {
   }
 
   mark(k, v, t) {
-    if (this.data.sync.url && !mikaiOnly(k)) this.data.sync.pending[k] = { t, v };
+    if (this.data.sync.url) this.data.sync.pending[k] = { t, v };
     this.save();
   }
 
@@ -206,7 +211,7 @@ class Store {
     for (const [i, s] of Object.entries(d.source)) out['s:' + i] = { t: s.t || 1, v: { src: s.src } };
     for (const [i, v] of Object.entries(d.list)) out['l:' + i] = { t: v.added || 1, v };
     for (const [i, { t, ...v }] of Object.entries(d.opening)) out['o:' + i] = { t: t || 1, v };
-    for (const k of Object.keys(out)) if (mikaiOnly(k)) delete out[k];
+    for (const [i, l] of Object.entries(d.links)) if (l.m || l.by === 'hand') out['s:m' + i] = { t: l.t || 1, v: linkValue(l) };
     return out;
   }
 
@@ -222,7 +227,14 @@ class Store {
     const id = k.slice(2);
     if (k[0] === 'p') d.progress[id] = { pos: v.pos, dur: v.dur, t, ...(v.m ? { m: 1 } : {}) };
     else if (k[0] === 'h') { if (v.gone) delete d.history[id]; else d.history[id] = { ...v, t }; }
-    else if (k[0] === 's') d.source[id] = { src: v.src, t };
+    else if (/^s:m\d+$/.test(k)) { // from another PC
+      const i = id.slice(1);
+      if (Number.isInteger(v.m) && v.m > 0 && !d.links[i]?.m) d.links[i] = { m: v.m, by: 'sync', p: String(v.p || ''), t };
+    } else if (k[0] === 's') {
+      const src = String(v.src || '');
+      d.source[id] = { src, t };
+      if (src.includes('|')) d.dub[id] = src; else delete d.dub[id]; // the projector chose another dub
+    }
     else if (k[0] === 'o') { if (v.gone) delete d.opening[id]; else d.opening[id] = { a: v.a, b: v.b, auto: v.auto !== false, t }; }
     else if (k[0] === 'l') {
       const was = d.list[id]?.status || 0;
@@ -258,6 +270,7 @@ class Store {
       for (const [k, p] of sent) if (s.pending[k] === p && !(this.serverOld && k[0] === 'o')) delete s.pending[k];
       let changed = false;
       for (const it of body.items) if (!s.pending[it.k]) { this.apply(it); changed = true; }
+      if (changed) this.adoptKnown();
       // the server was set up anew: give it all we have
       const lost = s.id && s.id !== body.id;
       if (lost) s.pending = { ...this.everything(), ...s.pending };
@@ -315,16 +328,31 @@ Object.assign(Store.prototype, {
   // ---- Mikai
   /** {anitube id: {m, ...}} */
   link(found, now = Date.now()) {
-    for (const [id, v] of Object.entries(found)) this.data.links[id] = { ...v, t: now };
+    for (const [id, v] of Object.entries(found)) {
+      const was = this.data.links[id], l = { ...v, t: now };
+      if (l.m && !l.p && was?.m === l.m && was.p) l.p = was.p;
+      this.data.links[id] = l;
+      if ((l.m || l.by === 'hand' || was?.m) && !(was?.told && was.m === l.m && was.p === l.p)) { l.told = 1; this.mark('s:m' + id, linkValue(l), now); } else if (was?.told && was.m === l.m) l.told = 1;
+    }
     this.save();
+  },
+  /** What the projector took from Mikai, while here it is known which title of anitube that is. */
+  adoptKnown() {
+    const d = this.data, byMikai = new Map(Object.entries(d.links).filter(([, l]) => l.m).map(([id, l]) => [l.m, Number(id)]));
+    const here = (id) => d.list[id] || Object.values(d.history).find((h) => h.id === id);
+    for (const id of new Set([...Object.values(d.list), ...Object.values(d.history)].map((x) => x.id).filter((x) => x < 0))) {
+      const a = here(byMikai.get(-id));
+      if (a) this.adopt(id, { id: a.id, url: a.url, title: a.title });
+    }
   },
   setDub(id, text) { if (id && this.data.dub[id] !== text) { this.data.dub[id] = text; this.save(); } },
   /** A title taken from Mikai (id below zero) turned out to be there on anitube too: from now on it goes under the number of anitube. */
   adopt(id, a, now = Date.now()) {
     const d = this.data, was = d.list[id];
-    this.link({ [a.id]: { m: -id, by: 'found' } }, now);
+    if (d.links[a.id]?.m !== -id) this.link({ [a.id]: { m: -id, by: 'found' } }, now);
     if (was) {
       delete d.list[id];
+      this.mark('l:' + id, { ...was, status: 0, added: now }, now);
       if (!d.list[a.id]) {
         const v = { ...was, id: a.id, url: a.url, title: a.title };
         d.list[a.id] = v;
@@ -336,6 +364,7 @@ Object.assign(Store.prototype, {
     if (old) {
       const { t, ...h } = old[1], v = { ...h, id: a.id, url: a.url, title: a.title };
       delete d.history[old[0]];
+      this.mark('h:' + old[0], { url: old[0], gone: true }, now);
       if (!(d.history[a.url]?.t > t)) { d.history[a.url] = { ...v, t }; this.mark('h:' + a.url, v, t); }
     }
     for (const k of ['opening', 'fresh', 'dub']) if (d[k][id]) { d[k][a.id] ||= d[k][id]; delete d[k][id]; }

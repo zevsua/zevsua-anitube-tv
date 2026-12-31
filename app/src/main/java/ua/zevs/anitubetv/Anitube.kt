@@ -49,7 +49,8 @@ data class Details(
 
 object Anitube {
 
-    fun animeId(url: String): Int =
+    /** The number of anitube; below zero = the number of Mikai. */
+    fun animeId(url: String): Int = if (url.startsWith(Mikai.URL)) -(url.substring(Mikai.URL.length).toIntOrNull() ?: 0) else
         Regex("/(\\d+)-").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: 0
 
     private fun imageOf(el: Element?): String? {
