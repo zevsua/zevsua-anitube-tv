@@ -372,6 +372,8 @@ function listPage(h, st) {
     if (items.length) view.append(el('div', { class: 'bar' }, el('span', { class: 'sub', id: 'freshState' }, freshText()), el('button', { id: 'freshNow', disabled: !!freshRun, onclick: () => checkFresh(true) }, 'Перевірити нові серії')));
   }
   if (S.site.name) view.append(el('div', { class: 'bar' }, el('span', { class: 'sub', id: 'siteState' }, siteBusy ? 'Оновлюю списки…' : accountText()), el('button', { id: 'siteNow', disabled: siteBusy, onclick: refreshSite }, 'Оновити з сайту')));
+  // the lists once came from the site, but nobody is signed in there now: say it instead of hiding the button
+  else if (Object.values(S.list).some((x) => x.id > 0 && !x.added)) view.append(el('div', { class: 'bar' }, el('span', { class: 'sub warn', id: 'siteState' }, 'Акаунт anitube не підключено, тому списки із сайту не оновлюються.'), el('button', { id: 'siteNow', onclick: settings }, 'Підключити')));
   const date = (t) => (t > 0 ? 'Додано ' + new Date(t).toLocaleDateString('uk', { day: 'numeric', month: 'long', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) }) : 'Із сайту');
   if (items.length) return view.append(el('div', { class: 'grid' }, items.map((a) => card(a, { plain: true, sub: date(a.added) }))));
   view.append(note(Object.values(S.list).some((x) => x.status === st) ? 'За цей час нічого не додано. Вибери інший період.' : 'Список порожній. Клацни правою кнопкою на будь-якому аніме, щоб додати його сюди.'));

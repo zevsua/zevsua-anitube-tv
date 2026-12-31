@@ -262,9 +262,12 @@ class MainActivity : TvActivity() {
     private fun askPeriod() {
         val rows = listOf(Row("Порядок", if (Store.listNewestFirst) "спершу нові" else "спершу давні")) +
                 PERIODS.map { Row(it.second.replaceFirstChar { c -> c.uppercase() }, if (it.first == Store.listDays) "✓" else "") } +
-                if (Account.loggedIn) listOf(Row("Оновити з сайту", if (Store.lastSync > 0) SimpleDateFormat("d MMM, HH:mm", UK).format(Date(Store.lastSync)) else "")) else emptyList()
+                Row("Оновити з сайту", if (!Account.loggedIn) "увійти" else if (Store.lastSync > 0) SimpleDateFormat("d MMM, HH:mm", UK).format(Date(Store.lastSync)) else "")
         SidePanel.show(this, "Коли додано", rows, PERIODS.indexOfFirst { it.first == Store.listDays } + 1) { i ->
-            if (i > PERIODS.size) { refreshFromSite(); return@show }
+            if (i > PERIODS.size) {
+                if (Account.loggedIn) refreshFromSite() else startActivity(Intent(this, AccountActivity::class.java))
+                return@show
+            }
             if (i == 0) Store.listNewestFirst = !Store.listNewestFirst else Store.listDays = PERIODS[i - 1].first
             fillMyList(focus = true)
         }
