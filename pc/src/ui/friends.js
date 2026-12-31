@@ -49,7 +49,7 @@ function friendName(s) {
 
 async function takeFriend(name, kinds) {
   const old = F[name]?.items || [], now = Date.now();
-  const got = await Site.lists(name, kinds, 200);
+  const got = await Site.lists(name, kinds);
   const status = { watch: WATCH, will: WILL, seen: SEEN }, fresh = new Set(got.map((x) => x.id));
   const items = got.concat(old.filter((x) => !fresh.has(x.id) && !kinds.some((k) => status[k] === x.status)));
   return { ...F[name], t: now, ts: kinds.includes('seen') ? now : F[name]?.ts || 0, items };
@@ -86,14 +86,14 @@ async function refreshLists(name, kinds) {
   if (!F[name]) return false; // removed meanwhile
   // all at once gone looks like a trouble of the site, not of the friend
   if (kinds.length === 3 && !next.items.length && f.items.length) return false;
-  next = { ...next, avatar: F[name].avatar, visit: F[name].visit, real: F[name].real, alias: F[name].alias, looked: F[name].looked, news: friendNews(f, next) };
+  next = { ...next, avatar: F[name].avatar, visit: F[name].visit, real: F[name].real, alias: F[name].alias, at: F[name].visit, looked: F[name].looked, news: friendNews(f, next) };
   const changed = next.news.length !== (f.news || []).length || next.items.length !== f.items.length;
   F[name] = next;
   await api.friendSave(name, next);
   return changed;
 }
 
-/** The short lists every hour, the long "seen" once a day. only: this friend, now and everything; all: everybody now. */
+/** Every three hours a look at the profile; the lists only if the friend has been on the site since then (or once in three days), the long "seen" once a day. only: this friend, now and everything; all: everybody now. */
 function refreshFriends(all = false, only = '') {
   if (!S.site.name || !Object.keys(F).length) return Promise.resolve();
   const names = () => (only ? [only] : Object.keys(F)).filter((n) => F[n]);
@@ -108,11 +108,14 @@ function refreshFriends(all = false, only = '') {
       let known = false;
       for (const name of names()) {
         const f = F[name], now = Date.now(), every = all || only;
-        const kinds = [...(every || now - f.t > 3600e3 ? ['watch', 'will'] : []), ...(every || now - f.ts > 24 * 3600e3 ? ['seen'] : [])];
+        const kinds = [...(every || now - f.t > 3 * 3600e3 ? ['watch', 'will'] : []), ...(every || now - f.ts > 24 * 3600e3 ? ['seen'] : [])];
         if (!kinds.length) continue;
         if (!known) { if (!(await Site.whoAmI()).name) throw new Error('Вхід на сайті застарів, увійди ще раз'); known = true; }
         friendsSay(`Оновлюю списки: ${called(name)}…`);
-        if (!every) await refreshFace(name);
+        if (!every) {
+          if (!await refreshFace(name)) continue;
+          if (F[name]?.visit && F[name].visit === F[name].at && now - f.ts < 72 * 3600e3) { F[name].t = now; await api.friendSave(name, F[name]); continue; }
+        }
         if (await refreshLists(name, kinds)) changed = true;
         friendsBusy.delete(name);
         indexFriends();
@@ -150,7 +153,7 @@ function friendForm(state, done) {
         name = p.name; // the nick, with the letters as the site writes them
         if (F[name]) return done(name, button.disabled = input.disabled = false);
         state.textContent = `Забираю списки: ${name}…`;
-        const f = { ...await takeFriend(name, ['watch', 'will', 'seen']), avatar: p.avatar, visit: p.visit, real: p.real, news: [], looked: Date.now() };
+        const f = { ...await takeFriend(name, ['watch', 'will', 'seen']), avatar: p.avatar, visit: p.visit, at: p.visit, real: p.real, news: [], looked: Date.now() };
         F[name] = f;
         await api.friendSave(name, f);
         indexFriends();

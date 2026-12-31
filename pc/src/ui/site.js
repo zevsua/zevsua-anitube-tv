@@ -117,11 +117,12 @@ const Site = (() => {
 
   // ---- account
   const userName = (html) => parse(html).querySelector('#logform .log_ava img')?.getAttribute('alt')?.trim() || '';
-  /** the name, and how many titles the site itself counts in the lists: it writes them into every page as "id/status|id/status" */
+  /** the name, and what is in the lists (only numbers): the site writes them into every page as "id/status|id/status" */
   const whoAmI = async () => {
     const html = await page('/');
     const m = /new\s+MyLists\(\s*(["'])([\d/|]*)\1/.exec(html);
-    return { name: userName(html), count: m ? m[2].split('|').filter((x) => /^\d+\/[234]$/.test(x)).length : 0 };
+    const map = m && m[2].split('|').filter((x) => /^\d+\/[234]$/.test(x)).map((x) => ({ id: Number(x.split('/')[0]), status: Number(x.split('/')[1]) }));
+    return { name: userName(html), map };
   };
   // the little profile window of the site: the picture and the last visit. The site wants the number of the session with it
   let session = '';
@@ -144,8 +145,8 @@ const Site = (() => {
   }
   const KINDS = { watch: 3, will: 2, seen: 4 };
 
-  /** everything in the lists of the account; any failure fails the whole reading */
-  async function lists(user, kinds = Object.keys(KINDS), gap = 0) {
+  /** everything in the lists of the account; any failure fails the whole reading. want: a Set of ids, stop when all are met */
+  async function lists(user, kinds = Object.keys(KINDS), want = null) {
     const out = [];
     for (const kind of kinds) {
       const status = KINDS[kind];
@@ -157,10 +158,10 @@ const Site = (() => {
           throw e;
         }
         max = Math.max(max, maxPage(doc));
-        if (gap) await new Promise((r) => setTimeout(r, gap)); // somebody's lists may be long, no need to hurry the site
         const fresh = list(doc).filter((a) => a.id && !known.has(a.id));
         if (!fresh.length) break;
-        fresh.forEach((a) => { known.add(a.id); out.push({ id: a.id, title: a.title, url: a.url, poster: a.poster, status }); });
+        fresh.forEach((a) => { want?.delete(a.id); known.add(a.id); out.push({ id: a.id, title: a.title, url: a.url, poster: a.poster, status }); });
+        if (want && !want.size) return out;
       }
     }
     return out;

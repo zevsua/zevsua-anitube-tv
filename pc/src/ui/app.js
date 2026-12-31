@@ -197,7 +197,7 @@ async function setList(a, st) {
 }
 
 const heading = (t, ...right) => el('div', { class: 'bar' }, el('h1', {}, t), right.length ? el('div', { class: 'chips' }, ...right) : null);
-const note = (t, again) => el('div', { class: 'note' }, t, again ? el('button', { onclick: again }, 'Спробувати ще раз') : null);
+const note = (t, again) => el('div', { class: 'note' }, t, again ? el('button', { onclick: async () => { await api.siteAgain(); again(); } }, 'Спробувати ще раз') : null);
 
 async function fillGrid(load, empty) {
   const mine = ticket;
@@ -685,7 +685,7 @@ async function jump(sec) {
 }
 /** Inside the marked opening: to its end. Otherwise forward by its length. */
 async function skip() {
-  const o = opening(), pos = P.last?.pos;
+  const o = opening() || S.opening[P.item.id], pos = P.last?.pos; // asked by hand: the marks made by hand are good too
   P.skipped = true;
   if (!o || !(pos >= o.a - 5 && pos < o.b - 1)) return jump(o ? o.b - o.a : setting('skip', 85));
   const v = await command('seekTo', o.b);
@@ -989,13 +989,26 @@ const sitePush = () => S.site.name && inTurn(async () => {
   try { await pushPending(); await siteDone(); } catch (e) { await siteDone(e); }
 });
 /** the lists from the site and back. first = right after logging in */
+const nowhere = new Set(); // in the lists by number, but the site does not show them: do not look for them every time
+/** One page says the numbers and the statuses of everything; the lists themselves are read only for the titles we have not met yet. */
+async function myLists(me, map) {
+  if (!map) return Site.lists(me);
+  const known = (id) => S.list[id]?.title && S.list[id].url;
+  const miss = map.filter((x) => !known(x.id) && !nowhere.has(x.id));
+  const kinds = Object.entries({ watch: WATCH, will: WILL, seen: SEEN }).filter(([, v]) => miss.some((x) => x.status === v)).map(([k]) => k);
+  const got = miss.length ? await Site.lists(me, kinds, new Set(miss.map((x) => x.id))) : [];
+  if (miss.length && !got.length) throw new Error(`На сайті у списках ${map.length} аніме, але він їх не віддав`);
+  const status = new Map(map.map((x) => [x.id, x.status])), read = new Set(got.map((x) => x.id));
+  for (const x of miss) if (!read.has(x.id)) nowhere.add(x.id);
+  return [...got.filter((x) => status.has(x.id)).map((x) => ({ ...x, status: status.get(x.id) })),
+    ...map.filter((x) => !read.has(x.id) && known(x.id)).map((x) => ({ id: x.id, title: S.list[x.id].title, url: S.list[x.id].url, poster: S.list[x.id].poster || '', status: x.status }))];
+}
 const siteSync = (first = '') => (S.site.name || first) && inTurn(async () => {
   try {
     const name = first || S.site.name;
-    const { name: me, count } = await Site.whoAmI();
+    const { name: me, map } = await Site.whoAmI();
     if (!me) throw new Error('Вхід на сайті застарів, увійди ще раз');
-    const remote = await Site.lists(me);
-    if (!remote.length && count) throw new Error(`На сайті у списках ${count} аніме, але він їх не віддав`);
+    const remote = await myLists(me, map);
     if (!first && S.site.name !== name) return;
     await api.siteMerge(me, remote, !!first);
     await reload();
@@ -1016,7 +1029,7 @@ function accountBlock(token) {
   if (S.site.name) {
     const state = el('p', { id: 'accState' }, accountText());
     return [title, state, el('div', { class: 'row' }, el('b', {}, S.site.name), el('div', { class: 'btns' },
-      el('button', { onclick: async () => { state.textContent = 'Оновлюю списки…'; await siteSync(); } }, 'Оновити списки'),
+      el('button', { onclick: async () => { state.textContent = 'Оновлюю списки…'; await api.siteAgain(); await siteSync(); } }, 'Оновити списки'),
       el('button', { onclick: async () => { S = await api.logout(); siteError = ''; cache.clear(); drawNav(); if (still()) settings(); if (here.name === 'friends') draw(); } }, 'Вийти')))];
   }
   const state = el('p', { id: 'accState' }, 'Після входу «Переглядаю», «Заплановано» і «Подивився» будуть однакові тут і на сайті.');
@@ -1091,7 +1104,7 @@ function checkFresh(all = false) {
           }
           failed = 0;
         } catch (_) { if (++failed >= 3) { freshNote = "Немає зв'язку із сайтом"; break; } }
-        await pause(1200);
+        await pause(all ? 1500 : 3000);
       }
       if (failed < 3) freshNote = '';
       if (news.length) await api.notify(news);
@@ -1278,6 +1291,6 @@ $('#searchForm').onsubmit = (e) => {
   setTimeout(() => checkFresh(), 15000);
   loadFriends().then(() => { if (!Object.keys(F).length) return; drawFriends(); if (['new', 'continue'].includes(here.name)) draw(); });
   setTimeout(() => refreshFriends(), 6000);
-  setInterval(() => refreshFriends(), 20 * 60000);
-  setInterval(() => siteSync(), 10 * 60000);
+  setInterval(() => refreshFriends(), 30 * 60000);
+  setInterval(() => siteSync(), 30 * 60000);
 })();
