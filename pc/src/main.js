@@ -350,7 +350,7 @@ app.whenReady().then(() => {
   });
   handle('logout', async () => { await forget(); store.siteLogout(); return store.view(); });
   handle('siteMerge', (name, remote, first) => {
-    if (first) store.siteLogin(String(name));
+    if (first && store.data.site.name !== String(name)) store.siteLogin(String(name)); // the same person again: what waits to be sent stays
     if (!store.data.site.name || !Array.isArray(remote)) return [];
     const left = store.siteMerge(remote);
     store.sync();

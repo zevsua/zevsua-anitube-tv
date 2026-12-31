@@ -304,3 +304,6 @@ form.fname { align-items: stretch; } form.fname input { flex: 1; background: var
 
 .skipOp { position: absolute; right: 28px; bottom: 118px; z-index: 5; padding: 12px 20px; font-size: 16px; font-weight: 600; background: rgba(20, 22, 29, .88); border: 1px solid rgba(255, 255, 255, .35); }
 .skipOp:hover { background: var(--accent); color: #14161d; }
+
+.row.state { gap: 10px; justify-content: flex-start; } .row.state i { width: 11px; height: 11px; border-radius: 50%; flex: none; background: #ff7a5c; } .row.state.ok i { background: var(--ok); }
+.row.state.no b { color: #ff9a82; }

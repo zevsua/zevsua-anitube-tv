@@ -85,12 +85,13 @@ function drawNav() {
     ...NAV.map(([n, t]) => el('button', { 'aria-current': here.name === n ? 'page' : null, onclick: () => { if (here.name !== n) go({ name: n }); } },
       t, PAGE_OF[n] ? el('small', {}, n === 'watch' && fresh ? el('b', { title: 'Нові серії' }, `+${fresh}`) : null, count(PAGE_OF[n])) : null)));
   const b = $('#syncState');
-  // the dot on the gear: green, everything is shared; red, something waits; no dot, nothing to share with
+  // the dot on the gear: green, the account and (if turned on) the projector are both fine; orange, one of them is not; no dot, neither is used
   // the projector is an extra: it counts only for those who turned it on
   const tv = withProjector();
-  const bad = (tv && (S.sync.error || (!S.sync.url && 'Проектор ще не підключено'))) || siteError, on = (tv && S.sync.url) || S.site.name;
+  const tvBad = tv && (S.sync.url ? S.sync.error : 'Ще не підключено'), me = S.site.name, siteBad = me ? siteError : tv && 'Не підключено';
+  const bad = tvBad || siteBad, on = me;
   b.className = 'gear' + (bad ? ' bad' : on ? ' on' : '');
-  b.title = 'Налаштування' + (bad ? `. ${bad}` : on ? '. Синхронізовано' : '');
+  b.title = ['Налаштування', `Акаунт anitube: ${me ? siteBad || me : 'не підключено'}`, tv && `Проектор: ${tvBad || 'синхронізовано'}`].filter(Boolean).join('\n');
   b.setAttribute('aria-label', b.title);
   drawFriends();
 }
@@ -980,13 +981,18 @@ const siteDone = async (e) => {
   siteError = e ? fail(e) : '';
   await reload();
   drawNav();
+  if (S.site.name) $('#accOn')?.replaceWith(accountMark());
   const x = $('#accState');
   if (x) x.textContent = accountText();
 };
 /** passes the changes on; a failure is not lost, the next try takes it */
 const sitePush = () => S.site.name && inTurn(async () => {
   if (!S.site.name) return;
-  try { await pushPending(); await siteDone(); } catch (e) { await siteDone(e); }
+  try { await pushPending(); await siteDone(); } catch (e) {
+    // the site answered, but would not take the change: perhaps it does not know us any more, and says so in its own words
+    if (!/HTTP|не пускає|fetch|network|time/i.test(e.message) && await Site.whoAmI().then((x) => !x.name, () => false)) e = new Error('Вхід на сайті застарів, увійди ще раз');
+    await siteDone(e);
+  }
 });
 /** the lists from the site and back. first = right after logging in */
 const nowhere = new Set(); // in the lists by number, but the site does not show them: do not look for them every time
@@ -1023,20 +1029,28 @@ const siteSync = (first = '') => (S.site.name || first) && inTurn(async () => {
 const accountText = () => (siteError ? `${siteError}.${S.site.waiting ? ` Чекає змін: ${S.site.waiting}, передам пізніше.` : ''}`
   : `Списки однакові з сайтом${S.site.last ? ', перевірено о ' + new Date(S.site.last).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' }) : ''}.`);
 
+const signedOut = () => /застарів/.test(siteError); // the site has forgotten us: the form again, with the login already there
+/** a line that says at a glance whether the account works */
+function accountMark() {
+  const me = S.site.name, ok = me && !siteError;
+  return el('div', { class: 'row state ' + (ok ? 'ok' : 'no'), id: 'accOn' }, el('i'),
+    el('b', {}, ok ? `Підключено: ${me}` : !me ? 'Не підключено' : signedOut() ? `${me}: треба увійти ще раз` : `${me}: немає зв'язку`));
+}
+
 function accountBlock(token) {
   const still = () => settingsToken === token && $('#dialog').open;
   const title = el('h2', {}, 'Акаунт anitube.in.ua');
-  if (S.site.name) {
+  const out = el('button', { onclick: async () => { S = await api.logout(); siteError = ''; cache.clear(); drawNav(); if (still()) settings(); if (here.name === 'friends') draw(); } }, 'Вийти');
+  if (S.site.name && !signedOut()) {
     const state = el('p', { id: 'accState' }, accountText());
-    return [title, state, el('div', { class: 'row' }, el('b', {}, S.site.name), el('div', { class: 'btns' },
-      el('button', { onclick: async () => { state.textContent = 'Оновлюю списки…'; await api.siteAgain(); await siteSync(); } }, 'Оновити списки'),
-      el('button', { onclick: async () => { S = await api.logout(); siteError = ''; cache.clear(); drawNav(); if (still()) settings(); if (here.name === 'friends') draw(); } }, 'Вийти')))];
+    return [title, accountMark(), state, el('div', { class: 'row' }, el('div', { class: 'btns' },
+      el('button', { onclick: async () => { state.textContent = 'Оновлюю списки…'; await api.siteAgain(); await siteSync(); if (still()) settings(); } }, 'Оновити списки'), out))];
   }
-  const state = el('p', { id: 'accState' }, 'Після входу «Переглядаю», «Заплановано» і «Подивився» будуть однакові тут і на сайті.');
-  const name = el('input', { type: 'text', placeholder: 'Логін', 'aria-label': 'Логін', autocomplete: 'off', spellcheck: 'false' });
+  const state = el('p', { id: 'accState' }, S.site.name ? accountText() : 'Після входу «Переглядаю», «Заплановано» і «Подивився» будуть однакові тут і на сайті.');
+  const name = el('input', { type: 'text', value: S.site.name || '', placeholder: 'Логін', 'aria-label': 'Логін', autocomplete: 'off', spellcheck: 'false' });
   const pass = el('input', { type: 'password', placeholder: 'Пароль', 'aria-label': 'Пароль', autocomplete: 'off' });
   const button = el('button', { class: 'main', type: 'submit' }, 'Увійти');
-  return [title, state, el('form', {
+  return [title, accountMark(), state, el('form', {
     class: 'row',
     onsubmit: async (e) => {
       e.preventDefault();
@@ -1057,7 +1071,7 @@ function accountBlock(token) {
         state.textContent = fail(x) + '.';
       }
     }
-  }, name, pass, button),
+  }, name, pass, button, S.site.name ? out : null),
   el('p', { class: 'muted' }, 'Пароль іде тільки на сайт, програма його не зберігає. Якщо ти входив через Google, спершу ',
     el('a', { href: BASE + '/index.php?do=lostpassword', target: '_blank' }, 'задай пароль на сайті'), '.')];
 }
