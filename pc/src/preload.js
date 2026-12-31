@@ -7,6 +7,7 @@ for (const ch of [
   'setting', 'sync', 'connect', 'discover', 'stream', 'sub', 'video', 'command',
   'nudge', 'fullscreen', 'flushed', 'backup', 'restore', 'version',
   'opening', 'cast', 'login', 'logout', 'siteMerge', 'sitePending', 'siteAgain', 'siteSent', 'update', 'updateState', 'checkUpdate',
+  'mikai', 'link', 'dub', 'adopt',
   'freshDue', 'freshCheck', 'freshClear', 'notify', 'wheel',
   'quit', 'friends', 'friendSave', 'friendRemove'
 ]) api[ch] = call(ch);

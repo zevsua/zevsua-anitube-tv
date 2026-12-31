@@ -9,6 +9,7 @@ function ownPlayer(stage, stream, opt) {
   const time = el('span', { class: 'time' }, '0:00');
   const total = el('span', { class: 'time' }, '0:00');
   const bar = el('input', { type: 'range', class: 'seek', min: 0, max: 1000, value: 0, step: 'any', 'aria-label': 'Перемотка' });
+  const op = el('i', { class: 'opbar', hidden: true, title: 'Опенінг' }); // where the opening is
   const hint = el('div', { class: 'hint', hidden: true }, el('span'));
   const vol = el('input', { type: 'range', class: 'vol', min: 0, max: 1, step: 0.01, 'aria-label': 'Гучність' });
   const volText = el('span', { class: 'volText' });
@@ -20,7 +21,7 @@ function ownPlayer(stage, stream, opt) {
   const bQual = button('Якість', 'Якість', (e) => qualityMenu(e), { class: 'ico txt', hidden: true });
   const bFull = button('', 'На весь екран (F)', () => api.fullscreen());
   const controls = el('div', { class: 'controls' },
-    el('div', { class: 'line' }, time, el('div', { class: 'seekBox' }, bar, hint), total),
+    el('div', { class: 'line' }, time, el('div', { class: 'seekBox' }, op, bar, hint), total),
     el('div', { class: 'line' }, bPlay, bMute, vol, volText, el('span', { class: 'gap' }), bRate, bSubs, bQual, bFull));
   const box = el('div', { class: 'own' }, video, spinner, controls);
   stage.replaceChildren(box);
@@ -384,6 +385,12 @@ function ownPlayer(stage, stream, opt) {
 
   return {
     destroy,
+    /** shows the opening on the bar, in seconds */
+    mark(a, b) {
+      const d = dur();
+      op.hidden = !(d > 0 && b > a);
+      if (!op.hidden) { op.style.left = a / d * 100 + '%'; op.style.width = Math.min(100, (b - a) / d * 100) + '%'; }
+    },
     video: async () => (dur() > 0 ? { pos: video.currentTime, dur: dur(), paused: video.paused, ended: video.ended, rate: video.playbackRate, h: video.videoHeight, w: video.videoWidth } : null),
     async command(name, x) {
       const d = dur();

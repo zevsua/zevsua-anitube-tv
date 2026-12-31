@@ -11,6 +11,10 @@ function hash(s) {
   return String(h);
 }
 
+/** Titles that only Mikai has: number below zero and its address. The projector and anitube know nothing of them, so they stay on this PC. */
+const MIKAI = 'https://mikai.me/anime/';
+const mikaiOnly = (k) => /^[los]:-/.test(k) || k.startsWith('h:' + MIKAI);
+
 class Store {
   constructor(file, fetchImpl = fetch) {
     this.file = file;
@@ -21,6 +25,8 @@ class Store {
     this.data = {
       progress: {}, history: {}, source: {}, list: {}, opening: {}, settings: {},
       friends: {}, // lists of other people from the site: {name: {t, ts, items}}
+      links: {}, // which title of Mikai is this one of anitube: {anitube id: {m, by, t, orig, year, episodes, maybe}}, m = 0: not found
+      dub: {}, // the dub chosen last, by its name, the same for both sources: {id: 'kind|studio|player'}
       fresh: {}, // episodes that appeared since the last look, see freshCheck()
       sync: { url: '', id: '', rev: 0, last: 0, pending: {} },
       // account of anitube.in.ua: what is still to be told to the site, and which lists were already brought from it
@@ -33,6 +39,11 @@ class Store {
       if (e.code !== 'ENOENT') try { fs.renameSync(file, file + '.bad'); } catch (_) {}
     }
     this.busy = null;
+    // before the first start with Mikai everything is put aside, just in case
+    if (this.data.settings.v !== 2) {
+      try { if (fs.existsSync(file) && !fs.existsSync(file + '.before-2.0')) fs.copyFileSync(file, file + '.before-2.0'); } catch (e) { console.error(e); }
+      this.data.settings.v = 2;
+    }
   }
 
   saveNow() {
@@ -46,7 +57,7 @@ class Store {
   }
 
   mark(k, v, t) {
-    if (this.data.sync.url) this.data.sync.pending[k] = { t, v };
+    if (this.data.sync.url && !mikaiOnly(k)) this.data.sync.pending[k] = { t, v };
     this.save();
   }
 
@@ -89,18 +100,18 @@ class Store {
 
   /** for the window: what it needs to draw */
   view() {
-    const { progress, source, list, opening, settings, fresh, sync, site } = this.data;
+    const { progress, source, list, opening, settings, fresh, sync, site, links, dub } = this.data;
     const history = Object.values(this.data.history).sort((a, b) => b.t - a.t).slice(0, 60);
     return {
-      progress, source, list, opening, settings, fresh, history,
+      progress, source, list, opening, settings, fresh, history, links, dub,
       sync: { url: sync.url, last: sync.last, error: this.error || '', old: this.serverOld, waiting: Object.keys(sync.pending).length },
       site: { name: site.name, last: site.last, waiting: Object.keys(site.pending).length }
     };
   }
 
   exportSnapshot() {
-    const { progress, history, source, list, opening, settings } = this.data;
-    return { app: 'anitube-pc', version: 1, exportedAt: Date.now(), progress, history, source, list, opening, settings };
+    const { progress, history, source, list, opening, settings, links, dub } = this.data;
+    return { app: 'anitube-pc', version: 1, exportedAt: Date.now(), progress, history, source, list, opening, settings, links, dub };
   }
 
   /**
@@ -108,7 +119,7 @@ class Store {
    * What is missing here may have been removed after the copy was made. The other devices remember that removal,
    * so a restored record is a new change made now, otherwise it would come back only on this PC.
    */
-  importSnapshot(raw, okUrl = (u) => /^https:\/\/anitube\.in\.ua\//.test(u), now = Date.now()) {
+  importSnapshot(raw, okUrl = (u) => /^https:\/\/(anitube\.in\.ua|mikai\.me\/anime)\//.test(u), now = Date.now()) {
     if (!raw || typeof raw !== 'object') throw new Error('Некоректний файл резервної копії');
     const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
     if (!isObj(raw.progress) && !isObj(raw.history) && !isObj(raw.list) && !isObj(raw.source) && !isObj(raw.settings)) {
@@ -170,8 +181,14 @@ class Store {
         if (/^\d+$/.test(id) && isObj(v) && v.b > v.a && v.a >= 0 && !this.data.opening[id]) this.setOpening(Number(id), v, now);
       }
     }
+    for (const k of ['links', 'dub']) if (isObj(raw[k])) {
+      for (const [id, v] of Object.entries(raw[k])) {
+        const ok = k === 'dub' ? typeof v === 'string' : isObj(v) && Number.isInteger(v.m);
+        if (/^-?\d+$/.test(id) && ok && !(k === 'links' ? this.data.links[id]?.m : this.data.dub[id])) this.data[k][id] = v;
+      }
+    }
     if (isObj(raw.settings)) {
-      for (const k of ['skip', 'step', 'autoNext', 'rail', 'own', 'findOp', 'volume', 'quality', 'subs', 'rate']) {
+      for (const k of ['skip', 'step', 'autoNext', 'rail', 'own', 'findOp', 'from', 'volume', 'quality', 'subs', 'rate']) {
         if (raw.settings[k] !== undefined && this.data.settings[k] === undefined) this.data.settings[k] = raw.settings[k];
       }
     }
@@ -189,6 +206,7 @@ class Store {
     for (const [i, s] of Object.entries(d.source)) out['s:' + i] = { t: s.t || 1, v: { src: s.src } };
     for (const [i, v] of Object.entries(d.list)) out['l:' + i] = { t: v.added || 1, v };
     for (const [i, { t, ...v }] of Object.entries(d.opening)) out['o:' + i] = { t: t || 1, v };
+    for (const k of Object.keys(out)) if (mikaiOnly(k)) delete out[k];
     return out;
   }
 
@@ -294,15 +312,47 @@ Object.assign(Store.prototype, {
     }).map((x) => x.id);
   },
 
+  // ---- Mikai
+  /** {anitube id: {m, ...}} */
+  link(found, now = Date.now()) {
+    for (const [id, v] of Object.entries(found)) this.data.links[id] = { ...v, t: now };
+    this.save();
+  },
+  setDub(id, text) { if (id && this.data.dub[id] !== text) { this.data.dub[id] = text; this.save(); } },
+  /** A title taken from Mikai (id below zero) turned out to be there on anitube too: from now on it goes under the number of anitube. */
+  adopt(id, a, now = Date.now()) {
+    const d = this.data, was = d.list[id];
+    this.link({ [a.id]: { m: -id, by: 'found' } }, now);
+    if (was) {
+      delete d.list[id];
+      if (!d.list[a.id]) {
+        const v = { ...was, id: a.id, url: a.url, title: a.title };
+        d.list[a.id] = v;
+        this.mark('l:' + a.id, v, now);
+        this.toSite(v);
+      }
+    }
+    const old = Object.entries(d.history).find(([, h]) => h.id === id);
+    if (old) {
+      const { t, ...h } = old[1], v = { ...h, id: a.id, url: a.url, title: a.title };
+      delete d.history[old[0]];
+      if (!(d.history[a.url]?.t > t)) { d.history[a.url] = { ...v, t }; this.mark('h:' + a.url, v, t); }
+    }
+    for (const k of ['opening', 'fresh', 'dub']) if (d[k][id]) { d[k][a.id] ||= d[k][id]; delete d[k][id]; }
+    for (const x of d.settings.wheel?.items || []) if (x.id === id) Object.assign(x, { id: a.id, url: a.url });
+    this.save();
+    this.onChange();
+  },
+
   // ---- account of the site
   toSite(v) {
-    if (!this.data.site.name) return;
+    if (!this.data.site.name || !(v.id > 0)) return;
     this.data.site.pending[v.id] = { status: v.status || 0, url: v.url || '' };
     this.save();
   },
   siteLogin(name) {
     const pending = {};
-    for (const v of Object.values(this.data.list)) pending[v.id] = { status: v.status, url: v.url, offline: true };
+    for (const v of Object.values(this.data.list)) if (v.id > 0) pending[v.id] = { status: v.status, url: v.url, offline: true };
     this.data.site = { name, last: 0, brought: [], pending };
     this.save();
   },
