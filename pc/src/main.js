@@ -300,7 +300,7 @@ app.whenReady().then(() => {
     const out = {};
     for (const [id, v] of Object.entries(found || {})) {
       if (!(num(id) > 0)) continue;
-      out[num(id)] = { m: num(v?.m), by: String(v?.by || '').slice(0, 10), ...(v?.orig ? { orig: String(v.orig).slice(0, 300) } : {}), ...(v?.read ? { read: 1 } : {}), ...(Array.isArray(v?.maybe) && v.maybe.length ? { maybe: v.maybe.slice(0, 6).map(num) } : {}) };
+      out[num(id)] = { m: num(v?.m), by: String(v?.by || '').slice(0, 10), ...(/^https:\/\/images\.mikai\.me\//.test(v?.p || '') ? { p: String(v.p).slice(0, 300) } : {}), ...(v?.orig ? { orig: String(v.orig).slice(0, 300) } : {}), ...(v?.read ? { read: 1 } : {}), ...(Array.isArray(v?.maybe) && v.maybe.length ? { maybe: v.maybe.slice(0, 6).map(num) } : {}) };
     }
     store.link(out);
   });
@@ -347,7 +347,7 @@ app.whenReady().then(() => {
     store.sync();
   });
   handle('cast', (c) => store.cast({
-    id: num(c?.id), title: String(c?.title), url: String(c?.url), poster: String(c?.poster || ''),
+    id: num(c?.id), m: num(c?.m), title: String(c?.title), url: String(c?.url), poster: String(c?.poster || ''),
     src: String(c?.src), episode: String(c?.episode), iframe: String(c?.iframe), pos: Math.round(num(c?.pos))
   }));
 

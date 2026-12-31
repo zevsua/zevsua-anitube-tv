@@ -22,6 +22,7 @@ object Account {
         doc.selectFirst("#logform div.log_ava > img, #logform .log_ava img")?.attr("alt")?.trim()?.ifBlank { null }
 
     fun login(user: String, password: String, done: (Result<String>) -> Unit) {
+        Net.again()
         Bg.run({
             Net.clearCookies()
             val html = Net.post(
@@ -76,6 +77,7 @@ object Account {
             if (fresh.isEmpty()) break
             out.addAll(fresh)
             page++
+            Thread.sleep(1000) // the site does not like many requests at once
         }
         return out
     }
@@ -84,7 +86,8 @@ object Account {
     fun sync(force: Boolean, done: ((Result<Unit>) -> Unit)? = null) {
         val user = name ?: return
         if (syncing) { done?.invoke(Result.failure(IOException("Синхронізація вже триває"))); return }
-        if (!force && System.currentTimeMillis() - Store.lastSync < 10 * 60_000) return
+        if (!force && System.currentTimeMillis() - Store.lastSync < 6 * 3600_000L) return
+        if (force) Net.again()
         syncing = true
         Bg.run({
             val home = Jsoup.parse(Net.get(Net.BASE + "/"))
@@ -115,7 +118,7 @@ object Account {
             var err: Throwable? = null
             for (e in list) {
                 try { send(e); ok.add(e) } catch (x: Exception) { err = x; break }
-                Thread.sleep(250)
+                Thread.sleep(500)
             }
             ok to err
         }) { r ->

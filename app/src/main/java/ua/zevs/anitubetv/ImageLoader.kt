@@ -11,12 +11,13 @@ object ImageLoader {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
-    fun load(view: ImageView, url: String?) {
+    /** [other]: where the same picture is when the site does not give it */
+    fun load(view: ImageView, url: String?, other: String? = null) {
         view.tag = url
         view.setImageDrawable(null)
-        if (url.isNullOrBlank()) return
+        if (url.isNullOrBlank()) { if (!other.isNullOrBlank()) load(view, other); return }
         cache.get(url)?.let { view.setImageBitmap(it); return }
-        Bg.run({ fetch(url) }) { r ->
+        Bg.run({ runCatching { fetch(url) }.getOrNull() ?: other?.let { fetch(it) } }) { r ->
             val bmp = r.getOrNull() ?: return@run
             cache.put(url, bmp)
             if (view.tag == url) view.setImageBitmap(bmp)
@@ -24,8 +25,9 @@ object ImageLoader {
     }
 
     private fun fetch(url: String): Bitmap? {
-        val req = Request.Builder().url(url).header("User-Agent", Net.UA).header("Referer", Net.BASE + "/").build()
-        val bytes = Net.client.newCall(req).execute().use { it.body?.bytes() } ?: return null
+        if (Net.closed(url)) return null
+        val req = Request.Builder().url(url).header("User-Agent", Net.UA).apply { if (url.startsWith(Net.BASE)) header("Referer", Net.BASE + "/") }.build()
+        val bytes = Net.client.newCall(req).execute().use { Net.saw(url, it.code); if (it.isSuccessful) it.body?.bytes() else null } ?: return null
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
         var sample = 1

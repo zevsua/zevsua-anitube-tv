@@ -52,21 +52,66 @@ test('озвучки, плеєри і серії з відповіді Mikai', (
     ['Озвучення', 'A + B', 'Ashdi', ['1 серія', '2 серія']], ['Озвучення', 'A + B', 'Moon', ['1 серія']], ['Субтитри', 'Рідний Голос', 'Moon', ['1 серія']]]);
 });
 
-test('аніме, якого немає на anitube: не йде на проектор і сайт, а знайшовшись, переїжджає під номер сайту', () => {
+test('одна частина назви «A / B» спільна для різних аніме: рахується вся назва', () => {
+  const ix = new Match.Index([
+    T(1, 'Доля/Апокриф', 'Fate/Apocrypha', 2017, 25), T(2, 'Доля/Початок (2 сезон)', 'Fate/Zero 2nd Season', 2012, 12), T(3, 'Доля/дивна Фальшивка', 'Fate/strange Fake', undefined, 13),
+    T(4, 'Дитина улюбленця', '[Oshi no Ko]', 2023, 11), T(5, 'Дитина улюбленця / моя зірка / дитя айдола', '[Oshi no Ko] 3rd Season', 2026, 11),
+    T(6, 'Шпигун та сім’я', 'SPY×FAMILY', 2022, 12), T(7, "Сім'я шпигуна / Шпигун та сім'я (сезон 1, частина 2)", 'SPY×FAMILY Part 2', 2022, 13)
+  ]);
+  const l = (title) => Match.look({ title }, ix);
+  assert.equal(l('Доля/Початок (2 сезон)').id, 2);
+  assert.equal(l('Доля/дивна Фальшивка').id, 3);
+  assert.equal(l('Доля/Дівчинка-чарівниця Ілія (2 сезон)').id, undefined);
+  assert.equal(l('Дитина улюбленця / Моя зірка (1 сезон)').id, 4);
+  assert.equal(l('Дитина улюбленця / Моя зірка (3 сезон)').id, 5);
+  assert.equal(l("Сім'я шпигуна / Шпигун та сім'я (сезон 1, частина 1)").id, 6);
+  assert.equal(l("Сім'я шпигуна / Шпигун та сім'я (сезон 1, частина 2)").id, 7);
+});
+
+test('аніме, якого немає на anitube: йде на проектор, але не на сайт, а знайшовшись, переїжджає під номер сайту', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anitube-')), s = new Store(path.join(dir, 'a.json'));
   s.connect('http://192.168.0.5');
   s.siteLogin('Zevs');
-  const a = { id: -684, title: 'Нове', url: 'https://mikai.me/anime/684', poster: '' }, b = { id: 5, title: 'Є на сайті', url: 'https://anitube.in.ua/5-x.html', poster: '' };
-  s.setList(a, 3); s.setList(b, 2); s.addHistory(a, '1 серія', 'https://ashdi.vip/vod/9'); s.setProgress('https://ashdi.vip/vod/9', 5000, 90000);
-  assert.deepEqual(Object.keys(s.data.sync.pending).sort(), ['l:5', 'p:' + hash('https://ashdi.vip/vod/9')].sort());
+  const U = 'https://mikai.me/anime/684', a = { id: -684, title: 'Нове', url: U, poster: '' }, b = { id: 5, title: 'Є на сайті', url: 'https://anitube.in.ua/5-x.html', poster: '' };
+  s.setList(a, 3); s.setList(b, 2); s.addHistory(a, '1 серія', 'https://ashdi.vip/vod/9');
+  assert.deepEqual(Object.keys(s.data.sync.pending).sort(), ['h:' + U, 'l:-684', 'l:5']);
   assert.deepEqual(s.sitePending().map((x) => x.id), [5]);
-  assert.ok(!Object.keys(s.everything()).some((k) => k.includes('-684') || k.includes('mikai')));
   s.adopt(-684, { id: 54, title: 'Нове', url: 'https://anitube.in.ua/54-x.html' });
   assert.equal(s.data.list[-684], undefined);
   assert.equal(s.data.list[54].status, 3);
   assert.equal(s.data.links[54].m, 684);
   assert.equal(s.data.history['https://anitube.in.ua/54-x.html'].id, 54);
+  const p = s.data.sync.pending;
+  assert.equal(p['l:-684'].v.status, 0);
+  assert.equal(p['h:' + U].v.gone, true);
+  assert.equal(p['l:54'].v.status, 3);
+  assert.equal(p['s:m54'].v.m, 684);
   assert.deepEqual(s.sitePending().map((x) => x.id).sort(), [5, 54]);
+  // the projector does not know yet and adds it once more under the number of Mikai
+  s.apply({ k: 'l:-684', t: 9e12, v: { ...a, status: 4, added: 9e12 } });
+  s.adoptKnown();
+  assert.equal(s.data.list[-684], undefined);
+  s.saveNow();
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('зв\'язки і озвучки між ПК і проектором', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anitube-')), s = new Store(path.join(dir, 'a.json'));
+  s.connect('http://192.168.0.5');
+  s.link({ 54: { m: 684, by: 'name', p: 'https://images.mikai.me/x.webp' }, 55: { m: 0, by: '' }, 56: { m: 0, by: 'hand' } });
+  assert.deepEqual(Object.keys(s.data.sync.pending).sort(), ['s:m54', 's:m56']);
+  s.data.sync.pending = {};
+  s.link({ 54: { m: 684, by: 'name' } }); // the same again: nothing to tell
+  assert.deepEqual(s.data.sync.pending, {});
+  assert.equal(s.data.links[54].p, 'https://images.mikai.me/x.webp');
+  s.link({ 55: { m: 0, by: 'hand' } }); // "none of these" is an answer too
+  assert.deepEqual(Object.keys(s.data.sync.pending), ['s:m55']);
+  s.apply({ k: 's:54', t: 5, v: { src: 'Озвучення|Glass Moon|Ashdi' } });
+  assert.equal(s.data.dub[54], 'Озвучення|Glass Moon|Ashdi');
+  s.apply({ k: 's:54', t: 6, v: { src: '0_1_0_0' } });
+  assert.equal(s.data.dub[54], undefined);
+  s.apply({ k: 's:m57', t: 6, v: { m: 9, p: '' } });
+  assert.equal(s.data.links[57].m, 9);
   s.saveNow();
   fs.rmSync(dir, { recursive: true });
 });

@@ -79,7 +79,8 @@ object Cast {
     /** Where the episode is: the dub chosen on the PC, else any other that has the same episode. */
     fun find(d: Details, src: String, episode: String): Pair<Int, Int>? {
         val name = EpisodeAdapter.shortName(episode)
-        val order = d.sources.indices.sortedBy { if (d.sources[it].id == src) 0 else 1 }
+        val chosen = Catalog.find(d.sources, src)
+        val order = d.sources.indices.sortedBy { if (it == chosen) 0 else 1 }
         for (i in order) {
             val j = d.sources[i].episodes.indexOfFirst { EpisodeAdapter.shortName(it.name) == name }
             if (j >= 0) return i to j
@@ -90,17 +91,19 @@ object Cast {
     private fun open(cmd: JSONObject) {
         val url = cmd.optString("url")
         // whatever comes from the network, only pages of the site are opened
-        if (!url.startsWith(Net.BASE + "/")) return
+        if (!url.startsWith(Net.BASE + "/") && !url.startsWith(Mikai.URL)) return
+        val item = AnimeItem(Anitube.animeId(url), cmd.optString("title"), url, cmd.optString("poster").ifBlank { null })
+        if (item.id > 0 && cmd.optInt("m") > 0 && Store.link(item.id)?.mikai != cmd.optInt("m")) Store.putLink(item.id, Catalog.Link(cmd.optInt("m"), null))
         val id = ++opening
         say("З ПК: " + cmd.optString("title"))
-        Bg.run({ Anitube.details(url) }) { r ->
+        Bg.run({ Catalog.details(item) }) { r ->
             val a = screen
             if (id != opening || a == null) return@run
             val d = r.getOrNull()
             val at = d?.let { find(it, cmd.optString("src"), cmd.optString("episode")) }
-            if (d == null || at == null) { say(if (d == null) "Не вдалося відкрити серію з ПК" else "Такої серії на сайті не знайшлося"); return@run }
+            if (d == null || at == null) { say(if (d == null) "Не вдалося відкрити серію з ПК" else "Такої серії не знайшлося"); return@run }
             Store.setLastSource(d.id, d.sources[at.first].id)
-            Session.anime = AnimeItem(Anitube.animeId(url), cmd.optString("title").ifBlank { d.title }, url, cmd.optString("poster").ifBlank { null } ?: d.poster)
+            Session.anime = item.copy(title = item.title.ifBlank { d.title }, poster = item.poster ?: d.poster)
             Session.sources = d.sources
             Session.source = at.first
             Session.episodes = d.sources[at.first].episodes

@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Shares progress, history, chosen dubs and lists with the PC program through a small server
  * in the home network (server/server.js). For every record the newest change wins.
+ * s:m<anime id> is which anime of Mikai it is, only the PC tells it.
  * Keys: p:<hash of the episode address>, h:<anime address>, s:<anime id>, l:<anime id>, o:<anime id> (opening).
  * Main thread only, the network itself works in the background.
  */
@@ -161,7 +162,8 @@ object Sync {
         when (k[0]) {
             'p' -> Store.putProgress(id, v.optLong("pos"), v.optLong("dur"), t)
             'h' -> Store.putHistory(id, if (v.optBoolean("gone")) null else v, t)
-            's' -> id.toIntOrNull()?.let { Store.putSource(it, v.optString("src"), t) }
+            's' -> if (id.startsWith("m")) id.substring(1).toIntOrNull()?.let { Store.putLink(it, Catalog.Link(v.optInt("m"), v.optString("p").ifBlank { null })) }
+            else id.toIntOrNull()?.let { Store.putSource(it, v.optString("src"), t) }
             'o' -> id.toIntOrNull()?.let { Store.putOpening(it, if (v.optBoolean("gone")) null else v, t) }
             'l' -> id.toIntOrNull()?.let {
                 Lists.fromSync(AnimeItem(it, v.optString("title"), v.optString("url"), v.optString("poster").ifBlank { null }), v.optInt("status"), v.optLong("added"))

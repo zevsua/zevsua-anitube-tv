@@ -93,7 +93,7 @@ class HistoryAdapter(
         val a = items[position]
         h.title.text = a.title
         h.subtitle.text = a.info ?: ""
-        ImageLoader.load(h.poster, a.poster)
+        ImageLoader.load(h.poster, a.poster, Store.link(a.id)?.poster)
         h.itemView.setOnClickListener { onClick(a) }
         h.itemView.setOnLongClickListener { onLong?.invoke(a); onLong != null }
     }

@@ -88,8 +88,8 @@ object Lists {
         val same = (old?.status ?: NONE) == status
         val entry = when {
             same && old != null -> old.copy(added = added)
-            status == NONE && !Account.loggedIn -> null
-            else -> Entry(item.id, item.title, item.url, item.poster ?: old?.poster, status, added, true, !Account.loggedIn)
+            status == NONE && (!Account.loggedIn || item.id < 0) -> null
+            else -> Entry(item.id, item.title, item.url, item.poster ?: old?.poster, status, added, item.id > 0, !Account.loggedIn)
         }
         save(if (entry == null) rest else listOf(entry) + rest)
     }
@@ -107,8 +107,9 @@ object Lists {
         if ((old?.status ?: NONE) == status) return
         val rest = all().filter { it.id != item.id }
         // a removed title stays (hidden) until the site knows about it
-        val entry = if (status == NONE && !Account.loggedIn) null
-        else Entry(item.id, item.title, item.url, item.poster ?: old?.poster, status, now, true, !Account.loggedIn)
+        // the site knows nothing of what only Mikai has (a number below zero)
+        val entry = if (status == NONE && (!Account.loggedIn || item.id < 0)) null
+        else Entry(item.id, item.title, item.url, item.poster ?: old?.poster, status, now, item.id > 0, !Account.loggedIn)
         replace(if (entry == null) rest else listOf(entry) + rest)
     }
 
@@ -144,6 +145,7 @@ object Lists {
         for (e in local) {
             val r = byId.remove(e.id)
             when {
+                e.id < 0 -> out.add(e)
                 !e.dirty -> out.add(if (r != null && r.second != e.status) e.copy(status = r.second, added = now) else e)
                 r != null && r.second == e.status -> out.add(e.copy(dirty = false, offline = false))
                 // chosen on the projector before logging in, but further along on the site (planned < watching < seen)

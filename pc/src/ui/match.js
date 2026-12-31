@@ -24,40 +24,60 @@ const Match = (() => {
     cut(/\+\s*(?:OVA|ОВА|ONA|спешл\p{L}*|спецвипуск\p{L}*|special\p{L}*|фільм\p{L}*)/giu, () => {});
     cut(/(?<![\p{L}])(?:OVA|ОВА|OAD|ОАД)(?![\p{L}])/giu, () => { kind ||= 'ova'; });
     cut(/[([]\s*(?:фільм|movie)\s*[)\]]/gi, () => { kind ||= 'movie'; });
-    const names = new Set();
-    for (const x of [t, ...t.split(/\s[/|]\s|\//)]) {
-      let p = plain(x);
-      if (!p) continue;
+    const names = [], put = (x) => {
+      const p = plain(x);
+      if (!p) return;
       // a number at the very end is a season too: "Благословення небожителів 2", "Sword Art Online II"
-      const m = / (\d|ii|iii|iv|v|vi)$/.exec(p);
-      if (m && !season) { names.add(p); const n = ROMAN[m[1]] || Number(m[1]); if (n > 1) names.add(`${p.slice(0, m.index)}#${n}`); } else names.add(p);
-    }
-    return { names: [...names], season: season || 0, part, kind };
+      const m = / (\d|ii|iii|iv|v|vi)$/.exec(p), n = m && !season ? ROMAN[m[1]] || Number(m[1]) : 0;
+      for (const y of n > 1 ? [p, `${p.slice(0, m.index)}#${n}`] : [p]) if (!names.includes(y)) names.push(y);
+    };
+    put(t);
+    const full = names.length; // the whole name comes first, then the parts of "A / B", which tell less: "Доля/Апокриф"
+    const pieces = t.split(/\s[/|]\s|\//);
+    if (pieces.length > 1) pieces.forEach(put);
+    return { names, full, season: season || 0, part, kind };
   }
 
   /** every name of a title of Mikai, ready to be compared */
   function prepare(x) {
     const t = x.titles || {};
     const make = (list) => list.filter(Boolean).map(read);
-    return { x, ua: make([t.ua]), other: make([t.english, t.original, ...(t.synonyms || [])]) };
+    const p = { x, ua: make([t.ua]), other: make([t.english, t.original, ...(t.synonyms || [])]) };
+    // the Ukrainian name often forgets the season that the original one tells
+    const season = Math.max(0, ...p.other.map((r) => r.season)), part = Math.max(0, ...p.other.map((r) => r.part));
+    for (const r of [...p.ua, ...p.other]) { if (!r.season && !r.names.some((n) => n.includes('#'))) r.season = season; r.part ||= part; }
+    return p;
   }
 
-  const keys = (r) => r.names.map((n) => (n.includes('#') ? n : `${n}#${r.season || 1}`));
+  const keys = (r, names = r.names) => names.map((n) => (n.includes('#') ? n : `${n}#${r.season || 1}`));
   const alike = (a, b) => { const k = new Set(keys(a)); return keys(b).some((x) => k.has(x)); };
+  const bare = (n) => n.replace(/#\d+$/, '');
 
   class Index {
     constructor(list) {
-      this.map = new Map();
+      this.map = new Map(); // whole names
+      this.parts = new Map(); // parts of "A / B"
+      this.of = new Map(); // part -> the anime it belongs to
       this.count = list.length;
+      const put = (map, k, v) => { if (!map.has(k)) map.set(k, new Set()); map.get(k).add(v); };
       for (const x of list) {
-        const p = prepare(x);
-        for (const r of [...p.ua, ...p.other]) for (const k of keys(r)) {
-          if (!this.map.has(k)) this.map.set(k, new Set());
-          this.map.get(k).add(p);
+        const p = prepare(x), group = bare(read(x.titles?.original || x.titles?.ua).names.slice(-1)[0] || ''); // the seasons of one anime are one group
+        for (const r of [...p.ua, ...p.other]) {
+          for (const k of keys(r, r.names.slice(0, r.full))) put(this.map, k, p);
+          for (const k of keys(r, r.names.slice(r.full))) { put(this.parts, k, p); put(this.of, bare(k), group); }
         }
       }
     }
-    find(r) { const out = new Set(); for (const k of keys(r)) for (const p of this.map.get(k) || []) out.add(p); return [...out]; }
+    whole(r) { const out = new Set(); for (const k of keys(r, r.names.slice(0, r.full))) for (const p of this.map.get(k) || []) out.add(p); return [...out]; }
+    /** by one of several names; a part that different anime share ("Доля") names nobody */
+    piece(r) {
+      const out = new Set(), add = (s) => { for (const p of s || []) out.add(p); };
+      const mine = r.names.slice(r.full);
+      for (const k of keys(r, mine)) if (!(this.of.get(bare(k))?.size > 1)) add(this.map.get(k));
+      for (const k of keys(r)) if (!(this.of.get(bare(k))?.size > 1)) add(this.parts.get(k));
+      return [...out];
+    }
+    find(r) { return [...new Set([...this.whole(r), ...this.piece(r)])]; }
   }
 
   /**
@@ -66,30 +86,38 @@ const Match = (() => {
    */
   function look(a, index) {
     const mine = read(a.title), orig = a.orig ? read(a.orig) : null;
-    if (orig && !orig.season) orig.season = mine.season;
+    if (orig && !orig.season && !orig.names.some((n) => n.includes('#'))) orig.season = mine.season;
     if (orig && !orig.part) orig.part = mine.part;
-    let by = 'name', list = index.find(mine);
-    const fits = (p) => {
-      const x = p.x, all = [...p.ua, ...p.other];
+    const part = Math.max(mine.part, orig?.part || 0);
+    const basic = (p) => {
+      const x = p.x;
       if (a.year && x.year && Math.abs(a.year - x.year) > 1) return false;
-      const part = Math.max(mine.part, orig?.part || 0);
-      if (all.some((r) => r.part) !== !!part || (part && !all.some((r) => r.part === part))) return false;
       if (mine.kind === 'movie' && x.format && x.format !== 'movie') return false;
       if (mine.kind === 'ova' && x.format && !/ova|ona|special|movie/.test(x.format)) return false;
       return true;
     };
-    let good = list.filter(fits);
+    const parts = (p) => new Set([...p.ua, ...p.other].map((r) => r.part));
+    /** the same part; the first one is often not numbered at all */
+    const pick = (list) => {
+      const l = list.filter(basic), same = l.filter((p) => { const s = parts(p); return part ? s.has(part) : Math.max(...s) === 0; });
+      return same.length ? same : part < 2 ? l.filter((p) => Math.max(...parts(p)) < 2) : [];
+    };
+    const steps = [['name', index.whole(mine)], ['name', index.piece(mine)]];
+    let by = 'name', good = [];
+    for (const [, l] of steps) if (!good.length) good = pick(l);
     if (orig && good.length !== 1) {
-      const more = index.find(orig).filter(fits);
-      const both = good.filter((p) => more.includes(p));
-      if (more.length) { by = 'orig'; good = both.length ? both : more; list = [...new Set([...list, ...more])]; }
+      const w = index.whole(orig), o = index.piece(orig);
+      steps.push(['orig', w], ['orig', o]);
+      const more = pick(w).length ? pick(w) : pick(o), both = good.filter((p) => more.includes(p));
+      if (more.length) { by = 'orig'; good = both.length ? both : more; }
     }
     if (good.length > 1 && a.year) { const y = good.filter((p) => p.x.year === a.year); if (y.length) good = y; }
     if (good.length > 1 && a.episodes) { const y = good.filter((p) => total(p.x) === a.episodes); if (y.length) good = y; }
-    if (good.length > 1 && !mine.kind) { const y = good.filter((p) => /tv|ona/.test(p.x.format || '')); if (y.length === 1) good = y; }
     // the same name and nothing else known: a film may be called like the series
+    if (good.length > 1 && !mine.kind) { const y = good.filter((p) => /tv|ona/.test(p.x.format || '')); if (y.length === 1) good = y; }
     if (good.length === 1) return { id: good[0].x.ids.mikai, by };
-    return { maybe: (good.length ? good : list).slice(0, 6).map((p) => p.x.ids.mikai) };
+    const all = good.length ? good : [...new Set(steps.flatMap(([, l]) => l))];
+    return { maybe: all.slice(0, 6).map((p) => p.x.ids.mikai) };
   }
   const total = (x) => (typeof x.episodes === 'object' ? x.episodes?.total : x.episodes) || 0;
 

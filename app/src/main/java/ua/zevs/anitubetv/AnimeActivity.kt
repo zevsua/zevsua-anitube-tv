@@ -38,7 +38,7 @@ class AnimeActivity : TvActivity() {
         episodes = findViewById(R.id.episodes)
 
         findViewById<TextView>(R.id.title).text = item.title
-        ImageLoader.load(findViewById(R.id.poster), item.poster)
+        ImageLoader.load(findViewById(R.id.poster), item.poster, Store.link(item.id)?.poster)
 
         episodesAdapter = EpisodeAdapter(::play)
         episodes.layoutManager = GridLayoutManager(this, 6)
@@ -60,13 +60,12 @@ class AnimeActivity : TvActivity() {
         super.onResume()
         // the dub could be switched in the player
         details?.let { d ->
-            val last = d.sources.indexOfFirst { it.id == Store.lastSource(d.id) }
-            if (last >= 0) current = last
+            Catalog.find(d.sources, Store.lastSource(d.id)).let { if (it >= 0) current = it }
         }
         refresh()
         if (episodesPanel.visibility == View.VISIBLE) showAll()
         Sync.onChange = {
-            details?.let { d -> d.sources.indexOfFirst { it.id == Store.lastSource(d.id) }.let { if (it >= 0) current = it } }
+            details?.let { d -> Catalog.find(d.sources, Store.lastSource(d.id)).let { if (it >= 0) current = it } }
             refresh()
         }
         Sync.run()
@@ -98,7 +97,7 @@ class AnimeActivity : TvActivity() {
         message.visibility = View.GONE
         refresh()
         findViewById<View>(R.id.mark).requestFocus()
-        Bg.run({ Anitube.details(item.url) }) { r ->
+        Bg.run({ Catalog.details(item) }) { r ->
             if (isDestroyed) return@run
             loading.visibility = View.GONE
             r.onSuccess { d ->
@@ -110,9 +109,9 @@ class AnimeActivity : TvActivity() {
                 if (item.poster == null && d.poster != null) {
                     item = item.copy(poster = d.poster)
                     ImageLoader.load(findViewById<ImageView>(R.id.poster), d.poster)
-                }
+                } else if (findViewById<ImageView>(R.id.poster).drawable == null) ImageLoader.load(findViewById(R.id.poster), item.poster, d.poster)
                 findViewById<TextView>(R.id.description).text = d.description
-                current = d.sources.indexOfFirst { it.id == Store.lastSource(d.id) }.coerceAtLeast(0)
+                current = Catalog.chosen(d)
                 refresh()
                 if (d.sources.isEmpty()) {
                     message.text = "Серій поки немає, або сайт показує їх лише після входу."
@@ -122,7 +121,7 @@ class AnimeActivity : TvActivity() {
                 message.text = "Помилка: ${it.message}\nНатисни OK, щоб повторити."
                 message.visibility = View.VISIBLE
                 message.isFocusable = true
-                message.setOnClickListener { load() }
+                message.setOnClickListener { Net.again(); load() }
                 message.requestFocus()
             }
         }

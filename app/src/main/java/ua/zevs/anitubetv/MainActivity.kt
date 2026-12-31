@@ -179,7 +179,7 @@ class MainActivity : TvActivity() {
         val next = page + 1
         message.visibility = View.GONE
         if (items.isEmpty()) progress.visibility = View.VISIBLE
-        Bg.run({ Anitube.latest(next) }) { r ->
+        Bg.run({ Catalog.latest(next) }) { r ->
             if (id != request) return@run
             loadingMore = false
             progress.visibility = View.GONE
@@ -202,7 +202,7 @@ class MainActivity : TvActivity() {
         season = tag
         val sort = Store.seasonSort
         val id = open(Tab.SEASONS, "$tag, ${sortName(sort)}")
-        load(id, "За сезон «$tag» поки нічого немає.", { Anitube.season(tag, sort) })
+        load(id, "За сезон «$tag» поки нічого немає.", { Catalog.season(tag, sort) })
     }
 
     private fun askSeason() {
@@ -289,7 +289,7 @@ class MainActivity : TvActivity() {
 
     private val showPreview = Runnable {
         val a = previewItem ?: return@Runnable
-        ImageLoader.load(previewPoster, a.poster)
+        ImageLoader.load(previewPoster, a.poster, Store.link(a.id)?.poster)
     }
     private var previewItem: AnimeItem? = null
 
@@ -323,7 +323,7 @@ class MainActivity : TvActivity() {
         if (text.length < 2) return
         query = text
         val id = open(Tab.SEARCH, "Пошук: $text")
-        load(id, "Нічого не знайдено. Спробуй іншу назву, українською або англійською.", { Anitube.search(text) })
+        load(id, "Нічого не знайдено. Спробуй іншу назву, українською або англійською.", { Catalog.search(text) })
     }
 
     // ---------------------------------------------------------------- messages
@@ -343,6 +343,7 @@ class MainActivity : TvActivity() {
         }
         showMessage("Не вдалося завантажити: $why.\nНатисни OK, щоб повторити.", focusable = true)
         message.setOnClickListener {
+            Net.again()
             when (tab) {
                 Tab.NEW -> showLatest()
                 Tab.SEASONS -> showSeason(season)
@@ -375,7 +376,7 @@ class MainActivity : TvActivity() {
                 Lists.set(item, status)
                 Sync.run()
                 done()
-                Account.pushChange(item.id) { e ->
+                if (item.id > 0) Account.pushChange(item.id) { e ->
                     if (e != null) Toast.makeText(a, "На сайт поки не передано, спробую пізніше", Toast.LENGTH_LONG).show()
                 }
             }
