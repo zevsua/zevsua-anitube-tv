@@ -290,7 +290,7 @@ Object.assign(Store.prototype, {
     for (const id of Object.keys(fresh)) if (list[id]?.status !== 3) { delete fresh[id]; this.save(); }
     return Object.values(list).filter((x) => x.status === 3 && x.url).filter((x) => {
       const f = fresh[x.id];
-      return all || !f || now - f.t > (now - f.chg < 30 * 864e5 ? 55 * 60e3 : 12 * 3600e3);
+      return all || !f || now - f.t > (now - f.chg < 30 * 864e5 ? 115 * 60e3 : 12 * 3600e3);
     }).map((x) => x.id);
   },
 

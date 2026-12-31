@@ -9,6 +9,8 @@ const { Loud } = require('./ui/hash');
 
 // another address only for tests
 const BASE = (!app.isPackaged && process.env.ANITUBE_BASE) || 'https://anitube.in.ua';
+const Polite = require('./polite.js');
+const polite = new Polite(!app.isPackaged && process.env.ANITUBE_BASE ? { gap: 20, most: 1e4 } : {});
 const TEST_HOST = (!app.isPackaged && process.env.ANITUBE_DIRECT) || '';
 if (!app.isPackaged && process.env.ANITUBE_DATA) app.setPath('userData', process.env.ANITUBE_DATA);
 // players of the site expect an ordinary browser
@@ -271,12 +273,12 @@ app.whenReady().then(() => {
   handle('base', () => BASE);
   handle('page', async (p, form, ajax) => {
     if (typeof p !== 'string' || !p.startsWith('/') || p.startsWith('//')) throw new Error('bad path');
-    const r = await session.defaultSession.fetch(BASE + p, {
+    const r = await polite.run(p, () => session.defaultSession.fetch(BASE + p, {
       method: form ? 'POST' : 'GET',
       headers: { 'Accept-Language': 'uk-UA,uk;q=0.9,en;q=0.6', ...(ajax ? { 'X-Requested-With': 'XMLHttpRequest' } : {}) },
       body: form ? new URLSearchParams(form) : undefined,
       signal: AbortSignal.timeout(25000)
-    });
+    }));
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.text();
   });
@@ -331,10 +333,11 @@ app.whenReady().then(() => {
     for (const c of await site.cookies.get({ url: BASE })) await site.cookies.remove(BASE + c.path, c.name).catch(() => {});
   };
   handle('login', async (name, password) => {
+    polite.check(); // before the old login is thrown away
     await forget();
-    const r = await site.fetch(BASE + '/', {
+    const r = await polite.run('/', () => site.fetch(BASE + '/', {
       method: 'POST', body: new URLSearchParams({ login: 'submit', login_name: String(name), login_password: String(password) }), signal: AbortSignal.timeout(25000)
-    });
+    }));
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const html = await r.text();
     const got = await site.cookies.get({ url: BASE });
@@ -353,6 +356,7 @@ app.whenReady().then(() => {
     store.sync();
     return left;
   });
+  handle('siteAgain', () => polite.again());
   handle('sitePending', () => store.sitePending());
   handle('siteSent', (id, status) => { store.siteSent(num(id), num(status)); });
 
@@ -390,7 +394,7 @@ app.whenReady().then(() => {
   handle('friendSave', (name, f) => {
     if (!Array.isArray(f?.items)) return;
     store.friendSave(String(name).slice(0, 80), {
-      real: String(f.real || '').slice(0, 80), alias: String(f.alias || '').slice(0, 40), t: num(f.t), ts: num(f.ts), looked: num(f.looked), visit: String(f.visit || '').slice(0, 60),
+      real: String(f.real || '').slice(0, 80), alias: String(f.alias || '').slice(0, 40), t: num(f.t), ts: num(f.ts), looked: num(f.looked), visit: String(f.visit || '').slice(0, 60), at: String(f.at || '').slice(0, 60),
       avatar: String(f.avatar || '').startsWith(BASE + '/') ? String(f.avatar) : '',
       news: (Array.isArray(f.news) ? f.news : []).slice(0, 60).filter((x) => String(x?.url).startsWith(BASE + '/'))
         .map((x) => ({ t: num(x.t), id: num(x.id), title: String(x.title).slice(0, 300), url: String(x.url), poster: String(x.poster || ''), status: num(x.status) })),
