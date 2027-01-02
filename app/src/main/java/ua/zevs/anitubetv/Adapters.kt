@@ -62,11 +62,11 @@ class EpisodeAdapter(private val onClick: (Int) -> Unit) : RecyclerView.Adapter<
         h.number.text = n
         h.number.textSize = if (n.length <= 4) 46f else 21f
         val c = h.itemView.context
-        val watched = Store.isWatched(e.iframe)
-        val started = Store.isStarted(e.iframe)
+        val watched = Store.isWatched(e.key)
+        val started = Store.isStarted(e.key)
         h.mark.text = when {
             watched -> "✓ готово"
-            started -> "▶ ${clock(Store.pos(e.iframe))}"
+            started -> "▶ ${clock(Store.pos(e.key))}"
             else -> ""
         }
         h.mark.visibility = if (watched || started) View.VISIBLE else View.GONE

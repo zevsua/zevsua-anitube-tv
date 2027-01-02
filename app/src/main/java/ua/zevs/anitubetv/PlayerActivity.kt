@@ -16,7 +16,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -45,8 +44,24 @@ class PlayerActivity : TvActivity() {
     private var player: ExoPlayer? = null
     private lateinit var dataSourceFactory: OkHttpDataSource.Factory
     private var resolving: Cancelable? = null
-    /** fenix needs ?token= on every playlist/segment request */
-    @Volatile private var urlToken: String? = null
+    /** the page of a player that does not go in ours; null = our own player */
+    private var page: PageVideo? = null
+    private val own = object : Video {
+        override val position get() = player?.currentPosition ?: 0
+        override val duration get() = (player?.duration ?: 0).coerceAtLeast(0)
+        override val playing get() = player?.isPlaying == true
+        override val wants get() = player?.playWhenReady == true
+        override val buffered get() = player?.bufferedPosition ?: 0
+        override fun seekTo(ms: Long) { player?.seekTo(ms) }
+        override fun play() { player?.play() }
+        override fun pause() { player?.pause() }
+    }
+    private val video: Video get() = page ?: own
+    private fun seek(ms: Long) { page?.jump(ms) ?: own.seekTo(ms) }
+
+    /** the address of the episode in the player it is played in, and the players that did not work this time */
+    private var address = ""
+    private val bad = HashSet<String>()
 
     private var index = 0
     private var currentUrl: String? = null
@@ -75,7 +90,7 @@ class PlayerActivity : TvActivity() {
     private val syncTick = object : Runnable {
         override fun run() { Sync.run(); Bg.main.postDelayed(this, 60_000) }
     }
-    private val hideOsd = Runnable { if (player?.isPlaying == true) hideOsd() }
+    private val hideOsd = Runnable { if (video.playing) hideOsd() }
     private val hideToast = Runnable { bigToast.visibility = View.GONE }
     private val ticker = object : Runnable {
         override fun run() {
@@ -129,7 +144,7 @@ class PlayerActivity : TvActivity() {
         val p = ExoPlayer.Builder(this)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(tokenFactory()))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, dataSourceFactory)))
             .build()
         p.setAudioAttributes(AudioAttributes.DEFAULT, true)
         p.addListener(object : Player.Listener {
@@ -142,10 +157,7 @@ class PlayerActivity : TvActivity() {
                 }
             }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playingSince = if (isPlaying) System.currentTimeMillis() else 0
-                if (!isPlaying) { showOsd(sticky = true); saveProgress(force = true) } else showOsd()
-            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (page == null) playingChanged(isPlaying) }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) = updateEpisodeLabel()
 
@@ -167,12 +179,20 @@ class PlayerActivity : TvActivity() {
                     scheduleRetry()
                     return
                 }
+                val lost = error.errorCode in 2000..2999 && error.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                if (!lost && otherPlayer(p.currentPosition)) return
                 showError("Помилка відтворення: ${error.errorCodeName}\n${error.cause?.message ?: ""}")
             }
         })
         playerView.player = p
         player = p
         applyQuality()
+    }
+
+    private fun playingChanged(now: Boolean) {
+        playingSince = if (now) System.currentTimeMillis() else 0
+        if (!now) { showOsd(sticky = true); saveProgress(force = true) } else showOsd()
+        updatePauseButton()
     }
 
     private fun applyQuality() {
@@ -187,16 +207,10 @@ class PlayerActivity : TvActivity() {
 
     /** "4 серія, 1080p": shows which version of the video is really playing */
     private fun updateEpisodeLabel() {
+        val pg = page
         val size = player?.videoSize
-        val quality = if (size == null || currentUrl == null) null else qualityName(size.width, size.height)
+        val quality = if (currentUrl == null) null else if (pg != null) qualityName(pg.width, pg.height) else if (size != null) qualityName(size.width, size.height) else null
         osdEpisode.text = listOfNotNull(episode().name, quality).joinToString(", ")
-    }
-
-    private fun tokenFactory() = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, dataSourceFactory)) { spec ->
-        val t = urlToken
-        val uri = spec.uri
-        if (t.isNullOrBlank() || uri.scheme?.startsWith("http") != true || uri.getQueryParameter("token") != null) spec
-        else spec.withUri(uri.buildUpon().appendQueryParameter("token", t).build())
     }
 
     private fun scheduleRetry() {
@@ -207,7 +221,7 @@ class PlayerActivity : TvActivity() {
     private fun episode() = Session.episodes[index]
 
     /** startAt < 0: continue from the saved position */
-    private fun playEpisode(i: Int, startAt: Long = -1) {
+    private fun playEpisode(i: Int, startAt: Long = -1, alt: String? = null) {
         if (i !in Session.episodes.indices) return
         Bg.main.removeCallbacks(retry)
         retryWaiting = false
@@ -220,21 +234,76 @@ class PlayerActivity : TvActivity() {
         Session.index = i
         errorState = false
         val ep = episode()
+        address = alt ?: (if (ep.player in bad) ep.alts.firstOrNull { it.player !in bad }?.iframe else null) ?: ep.iframe
         currentUrl = null
+        page?.stop()
+        page = null
         player?.stop()
         updateEpisodeLabel()
         loadingText.text = "${ep.name}\nОтримую відео…"
         loading.visibility = View.VISIBLE
         showOsd(sticky = true)
-        Session.anime?.let { if (!it.url.startsWith("local:")) Store.addHistory(it, ep.name, ep.iframe) }
+        Session.anime?.let { if (!it.url.startsWith("local:")) Store.addHistory(it, ep.name, address) }
 
-        resolving = Extractors.resolve(this, ep.iframe) { r ->
-            r.onSuccess { startStream(it, startAt) }
-                .onFailure {
-                    // still offline: keep trying from the same place
-                    if (startAt >= 0 && retries in 1 until RETRY_DELAYS.size) scheduleRetry()
-                    else showError(it.message ?: "Не вдалося отримати відео")
+        resolving = Extractors.resolve(address) { r -> if (r != null) startStream(r, startAt) else startPage(startAt) }
+    }
+
+    /** What is the name of the player in which it is played now. */
+    private fun playerName() = episode().let { e -> e.alts.firstOrNull { it.iframe == address }?.player ?: e.player }
+
+    /** This player does not work: the same episode, from the same second, in another one. false = there is none. */
+    private fun otherPlayer(at: Long): Boolean {
+        val name = playerName()
+        bad.add(name)
+        val next = episode().alts.firstOrNull { it.player !in bad } ?: return false
+        toast("$name не відповідає, пробую ${next.player}")
+        playEpisode(index, if (at > 5000) at else -1, next.iframe)
+        return true
+    }
+
+    /** seconds to continue from, when nobody said otherwise */
+    private fun savedPlace(): Long {
+        val key = episode().key
+        val saved = Store.pos(key)
+        val dur = Store.dur(key)
+        return if (saved > 30_000 && (dur == 0L || saved < dur - 60_000)) saved else 0
+    }
+
+    private fun startPage(startAt: Long) {
+        val from = if (startAt >= 0) startAt else savedPlace()
+        val url = address
+        loadingText.text = "${episode().name}\nВідкриваю плеєр ${playerName()}…"
+        fun mine() = page != null && address == url
+        try {
+            page = PageVideo(this, playerView, url, from, object : PageVideo.Events {
+                override fun ready() {
+                    if (!mine()) return
+                    currentUrl = url
+                    retries = 0
+                    loading.visibility = View.GONE
+                    updateEpisodeLabel()
+                    if (startAt < 0 && from > 0) toast("Продовжено з ${clock(from)}")
+                    if (!onScreen) page?.pause()
+                    showOsd()
                 }
+                override fun changed() { if (mine()) { playingChanged(page!!.playing); updateEpisodeLabel() } }
+                override fun ended() { if (mine()) this@PlayerActivity.onEnded() }
+                override fun ad() { if (mine()) { loading.visibility = View.GONE; osdEpisode.text = "Реклама плеєра, серія почнеться за мить" } }
+                override fun failed(why: String, network: Boolean) {
+                    if (!mine()) return
+                    val at = if (currentUrl != null) page!!.position else startAt
+                    saveProgress(force = true)
+                    page = null
+                    currentUrl = null
+                    // still offline: keep trying from the same place
+                    if (network && startAt >= 0 && retries in 1 until RETRY_DELAYS.size) { retryPos = startAt; scheduleRetry() }
+                    else if (network || !otherPlayer(at)) showError(why)
+                }
+            })
+        } catch (e: Exception) {
+            // the system has no WebView or is updating it
+            page = null
+            if (!otherPlayer(startAt)) showError("Плеєр ${playerName()} на цьому пристрої не відкривається")
         }
     }
 
@@ -242,7 +311,6 @@ class PlayerActivity : TvActivity() {
         val p = player ?: return
         val props = s.headers.filterKeys { !it.equals("User-Agent", true) }
         dataSourceFactory.setDefaultRequestProperties(props)
-        urlToken = s.token
 
         val uri = if (s.url.startsWith("file://")) Uri.fromFile(java.io.File(s.url.removePrefix("file://")))
         else Uri.parse(s.url)
@@ -267,13 +335,11 @@ class PlayerActivity : TvActivity() {
                 )
             }
         }
-        val ep = episode()
-        currentUrl = ep.iframe
+        val saved = savedPlace()
+        currentUrl = address
         p.setMediaItem(b.build())
-        val saved = Store.pos(ep.iframe)
-        val dur = Store.dur(ep.iframe)
         if (startAt >= 0) p.seekTo(startAt)
-        else if (saved > 30_000 && (dur == 0L || saved < dur - 60_000)) {
+        else if (saved > 0) {
             p.seekTo(saved)
             toast("Продовжено з ${clock(saved)}")
         }
@@ -283,7 +349,7 @@ class PlayerActivity : TvActivity() {
 
     private fun onEnded() {
         val ep = currentUrl ?: return
-        val d = player?.duration ?: 0
+        val d = video.duration
         if (d > 0) Store.savePos(ep, d, d)
         if (Store.autoNext && index + 1 < Session.episodes.size) {
             toast("Наступна серія ▶")
@@ -293,6 +359,9 @@ class PlayerActivity : TvActivity() {
             showOsd(sticky = true)
         } else showOsd(sticky = true)
     }
+
+    /** asked by hand: every player deserves one more try */
+    private fun again() { bad.clear(); playEpisode(index) }
 
     private fun showError(msg: String) {
         errorState = true
@@ -315,7 +384,7 @@ class PlayerActivity : TvActivity() {
                     okLongHandled = true; showMenu()
                 }
             } else if (event.action == KeyEvent.ACTION_UP && !okLongHandled) {
-                if (errorState) playEpisode(index) else togglePause()
+                if (errorState) again() else togglePause()
             }
             return true
         }
@@ -360,7 +429,7 @@ class PlayerActivity : TvActivity() {
         fun on(id: Int, f: () -> Unit) = findViewById<View>(id).setOnClickListener { f(); keepButtons() }
         on(R.id.btnBack) { step(-Store.seekStep) }
         on(R.id.btnForward) { step(Store.seekStep) }
-        on(R.id.btnPause) { if (errorState) playEpisode(index) else togglePause() }
+        on(R.id.btnPause) { if (errorState) again() else togglePause() }
         on(R.id.btnSkip) { skipOpening() }
         on(R.id.btnEpisodes) { showEpisodeList() }
         on(R.id.btnVoice) { showVoices() }
@@ -406,7 +475,7 @@ class PlayerActivity : TvActivity() {
     }
 
     private fun updatePauseButton() {
-        val paused = player?.playWhenReady == false
+        val paused = !video.wants
         findViewById<TextView>(R.id.btnPause).apply {
             text = if (paused) "Далі" else "Пауза"
             setCompoundDrawablesWithIntrinsicBounds(0, if (paused) R.drawable.ic_play else R.drawable.ic_pause, 0, 0)
@@ -426,10 +495,9 @@ class PlayerActivity : TvActivity() {
     }
 
     private fun step(seconds: Int) {
-        val p = player ?: return
         if (currentUrl == null) return
-        val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        if (seekTarget < 0) { seekFrom = p.currentPosition; seekTarget = seekFrom }
+        val dur = video.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        if (seekTarget < 0) { seekFrom = video.position; seekTarget = seekFrom }
         seekTarget = (seekTarget + seconds * 1000L).coerceIn(0, maxOf(0, dur - 1000))
         val delta = (seekTarget - seekFrom) / 1000
         val abs = kotlin.math.abs(delta)
@@ -445,7 +513,7 @@ class PlayerActivity : TvActivity() {
     private fun applySeek() {
         val t = seekTarget
         cancelSeek()
-        if (t >= 0 && currentUrl != null) player?.seekTo(t)
+        if (t >= 0 && currentUrl != null) seek(t)
         updateOsd()
     }
 
@@ -456,17 +524,16 @@ class PlayerActivity : TvActivity() {
     }
 
     private fun skipOpening() {
-        val p = player ?: return
         if (currentUrl == null) return
         val o = opening()
         val len = if (o != null) o.b - o.a else Store.skipLen
-        val from = if (seekTarget >= 0) seekTarget else p.currentPosition
+        val from = if (seekTarget >= 0) seekTarget else video.position
         openingDone = true
         cancelSeek()
-        val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        val dur = video.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         val inside = o != null && from >= (o.a - 5) * 1000L && from < (o.b - 1) * 1000L
         val target = (if (inside) o!!.b * 1000L else from + len * 1000L).coerceAtMost(maxOf(0, dur - 1000))
-        p.seekTo(target)
+        seek(target)
         toast("Опенінг пропущено, ${clock(target)}")
         showOsd()
     }
@@ -474,13 +541,13 @@ class PlayerActivity : TvActivity() {
     private fun opening() = Session.anime?.let { Store.opening(it.id) }
 
     private fun autoSkip() {
-        val p = player ?: return
+        val p = video
         val o = opening() ?: return
-        if (!o.auto || openingDone || markFrom >= 0 || seekTarget >= 0 || currentUrl == null || !p.isPlaying) return
-        val pos = p.currentPosition / 1000
+        if (!o.auto || openingDone || markFrom >= 0 || seekTarget >= 0 || currentUrl == null || !p.playing) return
+        val pos = p.position / 1000
         if (pos < o.a || pos >= o.b - 3 || p.duration / 1000 < o.b + 60) return
         openingDone = true
-        p.seekTo(o.b * 1000L)
+        seek(o.b * 1000L)
         toast("Опенінг пропущено")
     }
 
@@ -501,10 +568,11 @@ class PlayerActivity : TvActivity() {
     }
 
     private fun togglePause() {
-        val p = player ?: return
-        // playWhenReady, not isPlaying: the button must work while the video is still loading too
-        if (p.playWhenReady) { p.pause(); toast("❚❚  Пауза") } else { p.play(); toast("▶") }
-        if (buttons.visibility != View.VISIBLE) showOsd(sticky = !p.playWhenReady)
+        val p = video
+        // "wants", not "playing": the button must work while the video is still loading too
+        if (p.wants) { p.pause(); toast("❚❚  Пауза") } else { p.play(); toast("▶") }
+        updatePauseButton()
+        if (buttons.visibility != View.VISIBLE) showOsd(sticky = !p.wants)
     }
 
     private fun nextEpisode() {
@@ -523,7 +591,7 @@ class PlayerActivity : TvActivity() {
         )
         if (Session.sources.size > 1) rows.add(Row("Озвучка") to { showVoices() })
         // the place when the menu was opened, not when the button was found in it
-        val here = ((player?.currentPosition ?: 0) / 1000).toInt()
+        val here = (video.position / 1000).toInt()
         val id = Session.anime?.id ?: 0
         if (id != 0 && currentUrl != null) {
             rows.add((if (markFrom < 0) Row("Опенінг починається тут", clock(here * 1000L)) else Row("Опенінг закінчується тут", clock(here * 1000L))) to { markOpening(here) })
@@ -532,7 +600,7 @@ class PlayerActivity : TvActivity() {
                 rows.add(Row("Забути позначки опенінгу") to { Store.setOpening(id, null); toast("Позначки прибрано") })
             }
         }
-        rows.add(Row("З початку серії") to { player?.seekTo(0); toast("З початку") })
+        rows.add(Row("З початку серії") to { seek(0); toast("З початку") })
         Session.anime?.takeIf { it.id != 0 }?.let { a ->
             rows.add(Row("Мій список", Lists.name(Lists.status(a.id)) ?: "") to { MainActivity.askList(this, a) {} })
         }
@@ -545,7 +613,7 @@ class PlayerActivity : TvActivity() {
         val rows = Session.episodes.mapIndexed { i, e ->
             Row(e.name, when {
                 i == index -> "▶ зараз"
-                Store.isWatched(e.iframe) -> "✓ готово"
+                Store.isWatched(e.key) -> "✓ готово"
                 else -> ""
             })
         }
@@ -562,7 +630,7 @@ class PlayerActivity : TvActivity() {
             val eps = sources[i].episodes
             val same = eps.indexOfFirst { EpisodeAdapter.shortName(it.name) == number }
             if (same < 0) { toast("Тут ще немає цієї серії"); return@show }
-            val pos = if (currentUrl != null) player?.currentPosition ?: -1 else -1
+            val pos = if (currentUrl != null) video.position else -1
             saveProgress(force = true)
             currentUrl = null
             Session.source = i
@@ -570,6 +638,7 @@ class PlayerActivity : TvActivity() {
             index = same
             Session.anime?.let { Store.setLastSource(it.id, sources[i].id) }
             retries = 0
+            bad.clear() // chosen by hand: try them again
             playEpisode(same, if (pos > 5000) pos else -1)
         }
     }
@@ -590,13 +659,13 @@ class PlayerActivity : TvActivity() {
 
     private fun updateOsd() {
         if (osd.visibility != View.VISIBLE) return
-        val p = player ?: return
+        val p = video
         val dur = p.duration
-        val pos = if (seekTarget >= 0) seekTarget else p.currentPosition
+        val pos = if (seekTarget >= 0) seekTarget else p.position
         osdPos.text = clock(pos)
         osdDur.text = if (dur > 0) clock(dur) else "--:--"
         osdBar.progress = if (dur > 0) (pos * 1000 / dur).toInt() else 0
-        osdBar.secondaryProgress = if (dur > 0) (p.bufferedPosition * 1000 / dur).toInt() else 0
+        osdBar.secondaryProgress = if (dur > 0) (p.buffered * 1000 / dur).toInt() else 0
     }
 
     private fun toast(text: String) {
@@ -609,10 +678,10 @@ class PlayerActivity : TvActivity() {
     private fun saveProgress(force: Boolean = false) {
         tick++
         if (!force && tick % 5 != 0) return
-        val p = player ?: return
         val url = currentUrl ?: return
-        val dur = p.duration
-        if (dur > 0 && p.currentPosition > 0) Store.savePos(url, p.currentPosition, dur)
+        val dur = video.duration
+        val pos = video.position
+        if (dur > 0 && pos > 0) Store.savePos(url, pos, dur)
     }
 
     override fun onPause() {
@@ -622,12 +691,14 @@ class PlayerActivity : TvActivity() {
         Bg.main.removeCallbacks(retry)
         saveProgress(force = true)
         player?.pause()
+        page?.sleep()
         Sync.run()
     }
 
     override fun onResume() {
         super.onResume()
         onScreen = true
+        page?.wake()
         Bg.main.postDelayed(syncTick, 60_000)
         if (retryWaiting) Bg.main.postDelayed(retry, 500)
     }
@@ -640,6 +711,8 @@ class PlayerActivity : TvActivity() {
         Bg.main.removeCallbacks(retry)
         Bg.main.removeCallbacks(commitSeek)
         resolving?.cancel()
+        page?.stop()
+        page = null
         player?.release()
         player = null
     }

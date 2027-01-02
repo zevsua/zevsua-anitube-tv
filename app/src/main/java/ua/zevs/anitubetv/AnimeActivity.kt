@@ -132,10 +132,10 @@ class AnimeActivity : TvActivity() {
     /** The episode that was started, else the first one after the last watched, else the first. */
     private fun nextIndex(): Int {
         val eps = source()?.episodes ?: return 0
-        val lastTouched = eps.indexOfLast { Store.isWatched(it.iframe) || Store.isStarted(it.iframe) }
+        val lastTouched = eps.indexOfLast { Store.isWatched(it.key) || Store.isStarted(it.key) }
         return when {
             lastTouched < 0 -> 0
-            Store.isStarted(eps[lastTouched].iframe) -> lastTouched
+            Store.isStarted(eps[lastTouched].key) -> lastTouched
             lastTouched + 1 < eps.size -> lastTouched + 1
             else -> lastTouched
         }
@@ -157,12 +157,12 @@ class AnimeActivity : TvActivity() {
         val ep = eps[i]
         val short = EpisodeAdapter.shortName(ep.name)
         val name = if (short.firstOrNull()?.isDigit() == true && short.length <= 5) "серію $short" else ep.name
-        val started = Store.isStarted(ep.iframe)
+        val started = Store.isStarted(ep.key)
         findViewById<TextView>(R.id.playText).text = (if (started) "Продовжити " else "Дивитися ") + name
-        meta(R.id.playMeta, if (started) "з ${clock(Store.pos(ep.iframe))}" else "")
+        meta(R.id.playMeta, if (started) "з ${clock(Store.pos(ep.key))}" else "")
         meta(R.id.allMeta, eps.size.toString())
         meta(R.id.voiceMeta, src.row().let { if (it.meta.isEmpty()) it.title else "${it.title}, ${it.meta}" })
-        val watched = eps.count { Store.isWatched(it.iframe) }
+        val watched = eps.count { Store.isWatched(it.key) }
         top.text = if (watched > 0) "Переглянуто $watched з ${eps.size}" else "Серій: ${eps.size}"
     }
 

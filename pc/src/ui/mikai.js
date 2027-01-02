@@ -5,7 +5,7 @@ const Mikai = (() => {
   const URL_OF = 'https://mikai.me/anime/';
   const SEASONS = { Зима: 'winter', Весна: 'spring', Літо: 'summer', Осінь: 'autumn' };
   const PLAYERS = { ashdi: 'Ashdi', moon: 'Moon', fenix: 'Fenix', tortuga: 'Tortuga' };
-  const ORDER = ['ashdi', 'moon', 'fenix', 'tortuga'];
+  const ORDER = ['ashdi', 'tortuga', 'fenix', 'moon'];
   const GENRES = [['action', 'Бойовик'], ['slice of life', 'Буденність'], ['mystery', 'Детектив'], ['drama', 'Драма'], ['ecchi', 'Еччі'], ['horror', 'Жахи'], ['isekai', 'Ісекай'], ['comedy', 'Комедія'],
     ['mahou shoujo', 'Махо-шьоджьо'], ['mecha', 'Меха'], ['music', 'Музика'], ['supernatural', 'Надприродне'], ['adventure', 'Пригоди'], ['psychological', 'Психологія'], ['romance', 'Романтика'],
     ['sports', 'Спорт'], ['thriller', 'Трилер'], ['sci-fi', 'Фантастика'], ['fantasy', 'Фентезі']];

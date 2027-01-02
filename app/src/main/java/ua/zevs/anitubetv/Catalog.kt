@@ -52,7 +52,9 @@ object Catalog {
         return 0
     }
 
-    fun details(item: AnimeItem): Details {
+    fun details(item: AnimeItem): Details = load(item).let { it.copy(sources = join(it.sources)) }
+
+    private fun load(item: AnimeItem): Details {
         var d: Details? = null
         var silent: Exception? = null
         try { link(item).let { if (it > 0) d = Mikai.details(it, item) } } catch (e: Exception) { silent = e }
@@ -73,6 +75,31 @@ object Catalog {
         val r = s.row()
         val m = r.meta.split(", ")
         return listOf(m.first(), r.title, m.last())
+    }
+
+    private val RANK = listOf("ashdi", "tortuga", "fenix", "moon")
+
+    /**
+     * One dub lies in several players, and each of them may lack some episodes. Every source gets all the episodes of its dub:
+     * those its player does not have are taken from another one. The same as joinPlayers in the PC program.
+     */
+    fun join(sources: List<Source>): List<Source> {
+        val out = sources.toMutableList()
+        fun player(s: Source) = parts(s)[2]
+        fun rank(s: Source) = RANK.indexOf(low(player(s))).let { if (it < 0) 9 else it }
+        for (g in sources.indices.groupBy { i -> parts(sources[i]).let { it[0].startsWith("суб", true) to it[1] } }.values) {
+            val film = g.all { sources[it].episodes.size == 1 }
+            fun num(e: Episode) = if (film) 1f else EpisodeAdapter.shortName(e.name).toFloatOrNull()
+            // where the episodes are not simply numbered nothing is guessed
+            val has = g.associateWith { i -> sources[i].episodes.mapNotNull { e -> num(e)?.let { it to e } }.toMap() }.filter { (i, m) -> m.size == sources[i].episodes.size }
+            val best = has.entries.sortedBy { rank(sources[it.key]) }
+            val all = has.values.flatMap { it.keys }.distinct().sorted()
+            for ((i, m) in has) out[i] = sources[i].copy(episodes = all.map { n ->
+                val from = if (n in m) i to m else best.first { n in it.value }.toPair()
+                from.second.getValue(n).copy(player = player(sources[from.first]), alts = best.filter { n in it.value }.map { Episode.Alt(it.value.getValue(n).iframe, player(sources[it.key])) })
+            })
+        }
+        return out
     }
 
     private fun low(t: String) = t.lowercase().filter { it.isLetterOrDigit() }
