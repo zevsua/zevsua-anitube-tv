@@ -411,7 +411,7 @@ async function animePage(h) {
     return;
   }
   if (mine !== ticket) return;
-  d.sources.forEach((s) => s.episodes.forEach((e) => { e.h = hash(e.iframe); }));
+  joinPlayers(d);
   const item = { id: a.id || d.id, title: a.title || d.title, url: a.url, poster: a.poster || d.poster };
   if (d.banner) keepWide(item.id, d.banner);
   h.d = d;
@@ -466,10 +466,10 @@ function episodes(d, item, cur, n, render) {
     where >= 0 ? el('div', { class: 'actions' }, el('button', { onclick: () => openPlayer(item, d, where, d.sources[where].episodes.findIndex((y) => away.h.includes(y.h))) }, `Нова ${/^\d/.test(away.s) ? away.s + ' серія' : away.s} поки лише в плеєрі ${d.sources[where].player || d.sources[where].studio}`)) : null,
     el('div', { class: 'eps' + (small ? ' many' : '') }, src.episodes.map((x, i) => {
       const s = Site.short(x.name), pr = progressOf(x.h), seen = isSeen(x.h), started = isStarted(x.h);
-      const state = seen ? 'Подивився' : started ? `Лишилося ${Math.max(1, Math.round((pr.dur - pr.pos) / 60000))} хв` : fresh.has(x.h) ? 'Нова' : '';
+      const state = seen ? 'Подивився' : started ? `Лишилося ${Math.max(1, Math.round((pr.dur - pr.pos) / 60000))} хв` : fresh.has(x.h) ? 'Нова' + (x.other ? ', ' + x.player : '') : x.other ? 'Плеєр ' + x.player : '';
       return el('button', {
         class: [fresh.has(x.h) ? 'fresh' : '', s.length > 5 ? 'wide' : '', seen ? 'seen' : '', i === n ? 'next' : ''].join(' ').trim(),
-        title: x.name + (fresh.has(x.h) ? ', нова' : '') + (seen ? ', переглянуто' : started ? `, зупинка на ${clock(pr.pos / 1000)}` : ''),
+        title: x.name + (x.other ? `, у плеєрі ${x.player}` : '') + (fresh.has(x.h) ? ', нова' : '') + (seen ? ', переглянуто' : started ? `, зупинка на ${clock(pr.pos / 1000)}` : ''),
         onclick: () => openPlayer(item, d, cur, i),
         oncontextmenu: (ev) => {
           ev.preventDefault();
@@ -539,6 +539,36 @@ function matchPage(h) {
 }
 
 const dubName = (s) => `${s.kind}|${s.studio}|${s.player}`;
+/**
+ * One dub lies in several players, and each of them may lack some episodes. Every source gets all the episodes of its dub:
+ * those its player does not have are taken from another one. The place in an episode is one for all its players.
+ */
+function joinPlayers(d) {
+  if (d.joined) return;
+  d.joined = true;
+  const RANK = ['ashdi', 'tortuga', 'fenix', 'moon'], rank = (s) => { const i = RANK.indexOf(String(s.player).toLowerCase()); return i < 0 ? 9 : i; };
+  const groups = new Map();
+  for (const s of d.sources) { const k = plainKind(s.kind) + s.studio; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); }
+  for (const g of groups.values()) {
+    const film = g.every((s) => s.episodes.length === 1);
+    const num = (e) => (film ? 1 : /^\d+(\.\d+)?$/.test(Site.short(e.name)) ? Number(Site.short(e.name)) : NaN);
+    // where the episodes are not simply numbered nothing is guessed
+    const has = g.map((s) => [s, new Map(s.episodes.map((e) => [num(e), e]))]).filter(([s, m]) => m.size === s.episodes.length && !m.has(NaN));
+    const best = [...has].sort(([a], [b]) => rank(a) - rank(b)), all = [...new Set(has.flatMap(([, m]) => [...m.keys()]))].sort((a, b) => a - b);
+    for (const [s, m] of has) {
+      s.have = m.size;
+      s.episodes = all.map((n) => {
+        const from = m.has(n) ? [s, m] : best.find(([, x]) => x.has(n));
+        return { ...from[1].get(n), player: from[0].player, other: from[0] !== s, alts: best.filter(([, x]) => x.has(n)).map(([q, x]) => ({ iframe: x.get(n).iframe, player: q.player })) };
+      });
+    }
+  }
+  for (const s of d.sources) for (const e of s.episodes) {
+    const own = hash(e.iframe), ids = (e.alts || []).map((x) => hash(x.iframe));
+    // the player it was watched in last
+    Object.defineProperty(e, 'h', { configurable: true, enumerable: true, get: () => ids.reduce((b, h) => ((progressOf(h)?.t || 0) > (progressOf(b)?.t || 0) ? h : b), own) });
+  }
+}
 const plainKind = (k) => (/^суб/i.test(k) ? 's' : 'v');
 /** Which of the sources to show: the one chosen before (its name is the same in Mikai and on the site), else the one being watched. */
 function chosen(d, id) {
@@ -569,10 +599,10 @@ function sourceChips(sources, cur, pick) {
     el('h2', {}, 'Озвучка'),
     el('div', { class: 'chips' }, [...studios.values()].map((ids) => {
       const s = sources[ids[0]];
-      const same = ids.find((i) => sources[i].player === now.player) ?? ids[0];
+      const same = ids.find((i) => /^ashdi$/i.test(sources[i].player)) ?? ids.find((i) => sources[i].player === now.player) ?? ids[0]; // Ashdi goes in our own player
       return el('button', { 'aria-pressed': ids === mine, onclick: () => { if (ids !== mine) pick(same); } }, s.studio, el('small', {}, `${s.kind ? s.kind.toLowerCase() + ', ' : ''}${Math.max(...ids.map((i) => sources[i].episodes.length))}`));
     })),
-    mine.length > 1 ? el('div', { class: 'chips' }, mine.map((i) => el('button', { 'aria-pressed': i === cur, onclick: () => { if (i !== cur) pick(i); } }, 'Плеєр ' + (sources[i].player || i + 1)))) : null);
+    mine.length > 1 ? el('div', { class: 'chips' }, mine.map((i) => el('button', { 'aria-pressed': i === cur, onclick: () => { if (i !== cur) pick(i); } }, 'Плеєр ' + (sources[i].player || i + 1), sources[i].have < sources[i].episodes.length ? el('small', {}, `${sources[i].have} з ${sources[i].episodes.length}`) : null))) : null);
 }
 
 // ---------------------------------------------------------------- Media Session
@@ -630,14 +660,17 @@ async function openPlayer(item, d, source, index) {
   await play(source, index);
 }
 
-const cur = () => P.d.sources[P.source].episodes[P.index];
+/** the episode on the screen; P.alt = its player did not work, and it is played in another one */
+const cur = () => { const e = P.d.sources[P.source].episodes[P.index]; return P.alt ? { ...e, iframe: P.alt.iframe, player: P.alt.player } : e; };
 
 /** at: seconds to continue from; by default the saved place */
-async function play(source, index, at) {
+async function play(source, index, at, alt) {
   await saveNow();
   if (!P) return;
   P.source = source;
   P.index = index;
+  const base = P.d.sources[source].episodes[index];
+  P.alt = alt || (P.bad?.has(base.player) && base.alts?.find((x) => !P.bad.has(x.player))) || null;
   P.last = null;
   P.ready = false;
   P.ended = false;
@@ -675,7 +708,7 @@ async function play(source, index, at) {
         if (P !== now || P.token !== token) return;
         toast('Відкриваю плеєр сайту');
         (P.failed ||= new Set()).add(e.iframe);
-        play(source, index, P.last?.pos > 5 ? P.last.pos : P.at || undefined);
+        play(source, index, P.last?.pos > 5 ? P.last.pos : P.at || undefined, P.alt);
       }
     });
   } else {
@@ -698,10 +731,12 @@ async function play(source, index, at) {
 
 /** Look for the opening of an episode by its sound; the result of the one on the screen goes to P.op. */
 async function listen(index) {
-  const now = P, token = P.token, episodes = P.d.sources[P.source].episodes, here = index === P.index;
-  if (episodes.length < 2 || !episodes[index]) return;
+  const now = P, token = P.token, list = P.d.sources[P.source].episodes, here = index === P.index, e = here ? cur() : list[index];
+  // only those in the same player: the sound of the others is not to be had
+  const episodes = list.map((x, i) => (i === index ? e : x)).filter((x) => x && x.player === cur().player);
+  if (episodes.length < 2 || !episodes.includes(e)) return;
   try {
-    const o = await Openings.search(P.item.id || P.item.url, episodes, index);
+    const o = await Openings.search(P.item.id || P.item.url, episodes, episodes.indexOf(e));
     if (here && P === now && P.token === token && !P.op) { P.op = o; P.heard = true; }
   } catch (_) {} // no sound: the marks made by hand stay in force
 }
@@ -735,7 +770,7 @@ function drawRail() {
   rail.replaceChildren(
     el('select', { 'aria-label': 'Озвучка', onchange: (e) => switchSource(Number(e.target.value)) }, P.d.sources.map((s, i) => el('option', { value: i, selected: i === P.source }, label(s)))),
     ...src.episodes.map((e, i) => el('button', { class: i === P.index ? 'now' : isSeen(e.h) ? 'seen' : '', onclick: () => { if (i !== P.index) play(P.source, i); } },
-      e.name, el('small', {}, i === P.index ? 'зараз' : isSeen(e.h) ? '✓' : isStarted(e.h) ? clock(progressOf(e.h).pos / 1000) : ''))));
+      e.name, el('small', {}, i === P.index ? 'зараз' : isSeen(e.h) ? '✓' : isStarted(e.h) ? clock(progressOf(e.h).pos / 1000) : e.other ? e.player : ''))));
   if (same) rail.scrollTop = top; else $('.rail .now')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -744,7 +779,18 @@ function switchSource(i) {
   const n = Site.short(cur().name);
   const j = P.d.sources[i].episodes.findIndex((e) => Site.short(e.name) === n);
   if (j < 0) { toast('Тут ще немає цієї серії'); return drawRail(); }
+  P.bad?.delete(P.d.sources[i].player); // chosen by hand: try it again
   play(i, j, P.last && P.last.pos > 5 ? P.last.pos : undefined);
+}
+/** This player is silent: the same episode in another one. false = there is none. */
+function otherPlayer() {
+  const e = cur(), bad = (P.bad ||= new Set());
+  bad.add(e.player);
+  const next = e.alts?.find((x) => !bad.has(x.player));
+  if (!next) return false;
+  toast(`${e.player} не відповідає, пробую ${next.player}`);
+  play(P.source, P.index, P.at || undefined, next);
+  return true;
 }
 
 let ticking = false;
@@ -760,7 +806,7 @@ async function tick() {
     if (!v) {
       const passed = (Date.now() - (P.opened0 || P.opened)) / 1000;
       if (passed > 3 + P.nudges * 6 && P.nudges < 4) { P.nudges++; await api.nudge(); }
-      if (passed > 25 && P.nudges < 9) { P.nudges = 9; $('#pInfo').textContent = 'Не йде? Вибери інший плеєр у списку справа'; }
+      if (passed > 25 && P.nudges < 9) { P.nudges = 9; if (!otherPlayer()) $('#pInfo').textContent = 'Не йде? Вибери інший плеєр у списку справа'; }
       return;
     }
     if (!P.ready) {

@@ -19,7 +19,13 @@ data class AnimeItem(
     val episodes: String? = null
 )
 
-data class Episode(val name: String, val iframe: String, val sourceId: String)
+/** [player]: where it lies; [alts]: the same episode of the same dub in all its players, this one too */
+data class Episode(val name: String, val iframe: String, val sourceId: String, val player: String = "", val alts: List<Alt> = emptyList()) {
+    data class Alt(val iframe: String, val player: String)
+
+    /** The place in an episode is one for all its players: that of the player it was watched in last. */
+    val key: String get() = alts.fold(iframe) { b, a -> if (Store.at(a.iframe) > Store.at(b)) a.iframe else b }
+}
 
 data class Source(val id: String, val name: String, val episodes: List<Episode>) {
     /** "ОЗВУЧЕННЯ › Рідний Голос › ПЛЕЄР ASHDI" -> "Рідний Голос", "озвучення, Ashdi" */

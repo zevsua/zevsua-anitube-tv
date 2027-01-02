@@ -10,7 +10,7 @@ import org.jsoup.Jsoup
 object Mikai {
     const val URL = "https://mikai.me/anime/"
     private const val API = "https://api.mikai.me/public/v1"
-    private val ORDER = listOf("ashdi", "moon", "fenix", "tortuga")
+    private val ORDER = listOf("ashdi", "tortuga", "fenix", "moon")
 
     /** Mikai asks every program to say its name. */
     var agent = "AniTubeTV (https://github.com/zevsua/zevsua-anitube-tv)"
